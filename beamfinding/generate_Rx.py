@@ -77,6 +77,7 @@ def main():
 
     # --- Sanity checks that make the structure visible ---------------------
     print("shape:", Rx.shape)
+    print(Rx)
     print("Hermitian (Rx == Rx^H):", np.allclose(Rx, Rx.conj().T))
 
     # Eigenvalue spectrum: Q "signal" eigenvalues stand out above a
