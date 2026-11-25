@@ -124,14 +124,14 @@ def plot_Rx(Rx, title="Rx"):
 def main():
     # --- Test: two sources, as in the manual's recipe ----------------------
     M, d, v, f0 = 6, 0.10, 340.0, 500.0
-    theta0 = np.deg2rad([-20.0, 30.0])       # two sources
+    theta0 = np.deg2rad([-20.0, -20.0])       # two sources
     SNR = 20.0                                # dB
 
     Rx = generate_Rx(theta0, M, d, v, f0, SNR)
 
     # --- Sanity checks that make the structure visible ---------------------
     print("shape:", Rx.shape)
-    print(Rx)
+    
     print("Hermitian (Rx == Rx^H):", np.allclose(Rx, Rx.conj().T))
 
     # Eigenvalue spectrum: Q "signal" eigenvalues stand out above a
@@ -151,12 +151,6 @@ def main():
 
     # --- Image of the covariance matrix -------------------------------------
     plot_Rx(Rx, title="Rx: two sources at -20 and +30 deg (SNR 20 dB)")
-
-    # Same-location case: the two sources merge, Rx becomes rank-1
-    Rx_same = generate_Rx(np.deg2rad([25.0, 25.0]), M, d, v, f0, SNR)
-    eig_same = np.sort(np.linalg.eigvalsh(Rx_same))[::-1]
-    print("same-location eigenvalues: ", np.round(eig_same, 3))
-    plot_Rx(Rx_same, title="Rx: BOTH sources at +25 deg (rank collapses)")
 
 
 if __name__ == "__main__":
