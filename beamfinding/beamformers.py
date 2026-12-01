@@ -6,16 +6,16 @@ Two spatial spectra over theta = -90..+90 deg, as in the manual Fig. 6.7:
     P_mbf(theta)  = a^H(theta) Rx a(theta)              (matched BF)
     P_mvdr(theta) = 1 / (a^H(theta) Rx^-1 a(theta))      (MVDR / Capon)
 
-with Rx built from up to two unit-power sources with adjustable
-amplitudes, plus iid noise:
+with Rx built from up to two sources with adjustable amplitudes,
+plus iid noise:
 
     Rx = g1^2 a(theta1) a^H(theta1) + g2^2 a(theta2) a^H(theta2)
          + sigma_n^2 I
 
-Interactive controls:
-    - sliders: theta1 and theta2 (source directions)
-    - text fields: g1, g2 (source amplitudes; 0 switches a source off)
-      and sigma_n (noise amplitude; sigma_n^2 is the noise floor)
+Interactive controls (all sliders):
+    - theta1, theta2 : source directions [deg]
+    - g1, g2         : source amplitudes (0 switches a source off)
+    - sigma_n        : noise amplitude (sigma_n^2 is the noise floor)
 
 Both spectra are shown normalized to their own peak, in dB, so the
 overlay is directly comparable (as in Fig. 6.7).
@@ -25,7 +25,7 @@ Requires: numpy, matplotlib, and beamfinding.a_lin (this directory).
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.widgets import Slider, TextBox
+from matplotlib.widgets import Slider
 
 from a_lin import a_lin
 
@@ -76,14 +76,16 @@ def main():
     theta1, theta2 = np.deg2rad(-15.0), np.deg2rad(15.0)
     g1, g2, sigma_n = 1.0, 1.0, 0.1
 
-    fig = plt.figure(figsize=(12, 8))
-    ax = fig.add_axes([0.07, 0.42, 0.88, 0.52])   # main plot
-    ax_s1 = fig.add_axes([0.12, 0.30, 0.55, 0.03])  # slider theta1
-    ax_s2 = fig.add_axes([0.12, 0.22, 0.55, 0.03])  # slider theta2
-    ax_g1 = fig.add_axes([0.12, 0.11, 0.14, 0.05])  # textbox g1
-    ax_g2 = fig.add_axes([0.31, 0.11, 0.14, 0.05])  # textbox g2
-    ax_sn = fig.add_axes([0.50, 0.11, 0.17, 0.05])  # textbox sigma_n
-    ax_help = fig.add_axes([0.70, 0.03, 0.27, 0.20])
+    fig = plt.figure(figsize=(12, 9))
+    ax = fig.add_axes([0.07, 0.46, 0.60, 0.48])     # main plot
+    # left column: source directions
+    ax_s1 = fig.add_axes([0.12, 0.33, 0.50, 0.03])
+    ax_s2 = fig.add_axes([0.12, 0.25, 0.50, 0.03])
+    # right column: amplitudes and noise
+    ax_g1 = fig.add_axes([0.12, 0.14, 0.50, 0.03])
+    ax_g2 = fig.add_axes([0.12, 0.09, 0.50, 0.03])
+    ax_sn = fig.add_axes([0.12, 0.04, 0.50, 0.03])
+    ax_help = fig.add_axes([0.70, 0.30, 0.27, 0.30])
     ax_help.axis("off")
 
     ax.set_xlabel("theta [deg]")
@@ -95,40 +97,31 @@ def main():
     (line_mbf,) = ax.plot([], [], color="tab:blue",
                           label="matched beamformer")
     (line_mvdr,) = ax.plot([], [], color="tab:orange",
-                          label="MVDR")
+                           label="MVDR")
     line_src1 = ax.axvline(0, color="tab:green", ls=":", lw=1)
     line_src2 = ax.axvline(0, color="tab:red", ls=":", lw=1)
     ax.legend(loc="upper right", fontsize=9)
 
     s1 = Slider(ax_s1, "theta1 [deg]", -90, 90, valinit=-15, valstep=1)
     s2 = Slider(ax_s2, "theta2 [deg]", -90, 90, valinit=15, valstep=1)
-    t_g1 = TextBox(ax_g1, "g1", initial="1.0")
-    t_g2 = TextBox(ax_g2, "g2", initial="1.0")
-    t_sn = TextBox(ax_sn, "sigma_n", initial="0.1")
-
-    def to_float(box, old):
-        try:
-            val = float(box.text)
-            return val, None
-        except ValueError:
-            return old, "invalid entry, kept " + str(old)
+    s_g1 = Slider(ax_g1, "g1", 0.0, 2.0, valinit=1.0, valstep=0.01)
+    s_g2 = Slider(ax_g2, "g2", 0.0, 2.0, valinit=1.0, valstep=0.01)
+    s_sn = Slider(ax_sn, "sigma_n", 0.0, 0.5, valinit=0.1, valstep=0.005)
 
     def update(val=None):
-        nonlocal g1, g2, sigma_n
-        g1, err1 = to_float(t_g1, g1)
-        g2, err2 = to_float(t_g2, g2)
-        sigma_n, err3 = to_float(t_sn, sigma_n)
-        msg = (err1 or err2 or err3 or "")
+        g1, g2 = s_g1.val, s_g2.val
+        sigma_n = max(s_sn.val, 1e-6)
 
         Rx = build_Rx(np.deg2rad(s1.val), np.deg2rad(s2.val),
-                      g1, g2, max(sigma_n, 1e-6), M, d, v, f0)
+                      g1, g2, sigma_n, M, d, v, f0)
 
         P1 = matchedbeamformer(Rx, TH_RANGE, M, d, v, f0)
         P2 = np.full_like(P1, np.nan)
+        msg = ""
         try:
             P2 = mvdr(Rx, TH_RANGE, M, d, v, f0)
         except np.linalg.LinAlgError:
-            msg += "  Rx singular: MVDR undefined"
+            msg = "Rx singular: MVDR undefined"
 
         to_db = lambda P: 10 * np.log10(np.fmax(P, 1e-16) / P.max())
         line_mbf.set_data(TH_LABELS, np.maximum(to_db(P1), DB_FLOOR))
@@ -138,27 +131,29 @@ def main():
         line_src2.set_data([s2.val, s2.val], [DB_FLOOR, 3])
 
         n_src = (g1 > 0) + (g2 > 0)
-        ax.set_title(f"two sources: {n_src} active "
+        ax.set_title(f"sources active: {n_src} "
                      f"(theta1={s1.val:+.0f}, theta2={s2.val:+.0f} deg, "
-                     f"g1={g1:g}, g2={g2:g}, sigma_n={sigma_n:g})"
+                     f"g1={g1:.2f}, g2={g2:.2f}, sigma_n={sigma_n:g})"
                      + (" -- " + msg if msg else ""))
         fig.canvas.draw_idle()
 
-    s1.on_changed(update)
-    s2.on_changed(update)
-    t_g1.on_submit(update)
-    t_g2.on_submit(update)
-    t_sn.on_submit(update)
+    for s in (s1, s2, s_g1, s_g2, s_sn):
+        s.on_changed(update)
 
-    ax_help.text(0.0, 0.9,
+    ax_help.text(0.0, 1.0,
                  "Experiments to try:\n"
+                 "\n"
                  "- theta1=theta2: the sources merge\n"
                  "  (MVDR needs them apart AND sigma_n>0)\n"
-                 "- g2=0: single source (matched BF optimal)\n"
-                 "- sigma_n=0: MVDR peaks shoot to infinity\n"
-                 "  (Rx singular: a noise floor regularizes)\n"
+                 "\n"
+                 "- g1 or g2 = 0: switch a source off\n"
+                 "\n"
+                 "- sigma_n = 0: MVDR peaks shoot to infinity\n"
+                 "  (a noise floor regularizes Rx)\n"
+                 "\n"
                  "- small sigma_n: MVDR resolves close sources\n"
                  "  that matched BF blends into one blob\n"
+                 "\n"
                  "- g2 >> g1: weak source buried by strong one",
                  fontsize=9, va="top")
 
