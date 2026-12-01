@@ -127,7 +127,7 @@ def main():
     delta_f = fs / args.nperseg
     D = (M - 1) * d
     print(f"\nSTFT: nperseg={args.nperseg}, Delta_f = {delta_f:.2f} Hz, "
-          f"{len(f_bins)} bins, {Rx_all.shape[2]} time slices")
+          f"{len(f_bins)} bins, ~{2 * X.shape[1] // args.nperseg} time slices")
     print(f"Narrowband condition per bin: B*D/v = "
           f"{delta_f * D / v:.3f} (should be << 1)")
     print(f"Spatial aliasing limit: v/(2d) = {v / (2 * d):.0f} Hz")
