@@ -98,7 +98,7 @@ def write_recording(x, theta_deg, outdir, fs=FS, scale=8000.0):
     for m in range(x.shape[0]):
         data = np.clip(np.round(x[m] * scale), -32768, 32767)
         data = data.astype(np.int16)
-        fname = outdir / f"lineararray_1src{theta_deg:02d}deg_channel_{m + 1}.wav"
+        fname = outdir / f"lineararray_1src{theta_deg:02.0f}deg_channel_{m + 1}.wav"
         wavfile.write(fname, fs, data)
         print(f"  wrote {fname}")
 
@@ -126,7 +126,7 @@ def write_conditions(theta_deg, snr_db, gains, outdir, fs=FS,
         f"- Per-channel SNR: {snr_db:.1f} dB",
         f"- Random seed: {seed}",
         "- Files: lineararray_1src"
-        f"{theta_deg:02d}deg_channel_<N>.wav, N = 1..6, mono 16-bit.",
+        f"{theta_deg:02.0f}deg_channel_<N>.wav, N = 1..6, mono 16-bit.",
         "- The 6 files are sample-synchronous: load and stack into a",
         f"  {M} x {int(duration * fs)} matrix.",
         "",
