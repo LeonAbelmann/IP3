@@ -30,10 +30,10 @@ from matplotlib.widgets import Slider
 from a_lin import a_lin
 
 # --- Fixed settings ---------------------------------------------------------
-M = 6
+M = 7
 d = 0.10
 v = 340.0
-f0 = 500.0
+f0 = 1700.0
 
 # --- Beamforming grid ------------------------------------------------------
 TH_RANGE = np.deg2rad(np.arange(-90.0, 90.0 + 0.25, 0.25))
