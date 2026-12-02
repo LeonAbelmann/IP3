@@ -46,8 +46,9 @@ def main():
                    help="per-channel SNR [dB] (default 30)")
     p.add_argument("--nperseg", type=int, default=512,
                    help="window length in samples (default 512)")
-    p.add_argument("--fmax", type=float, default=2000.0,
-                   help="highest plotted frequency [Hz] (default 2000)")
+    p.add_argument("--fmax", type=float, default=4000.0,
+                   help="highest plotted frequency [Hz] (default 4000; "
+                        ">= 8000 shows multiple grating-lobe ridges)")
     p.add_argument("--thmin", type=float, default=-180.0,
                    help="lowest plotted angle [deg] (default -180)")
     p.add_argument("--thmax", type=float, default=180.0,
@@ -113,6 +114,21 @@ def main():
     f_alias = v / (2 * d)
     ax.axhline(f_alias, color="white", ls="--", lw=1,
                label=f"aliasing limit v/(2d) = {f_alias:.0f} Hz")
+
+    # Analytic grating-lobe ridges: sin(theta') = sin(theta0) - k*v/(f*d).
+    # Each ridge k enters view at f = k*v/(d*(1+sin(theta0))) at -90 deg and
+    # sweeps upward toward the source direction as f grows.
+    f_grid = np.linspace(max(freqs[0], 1.0), freqs[-1], 400)
+    s0 = np.sin(np.deg2rad(args.theta))
+    for k in range(1, 5):
+        arg = s0 - k * v / (f_grid * d)
+        vis = np.abs(arg) <= 1
+        if not np.any(vis):
+            continue
+        th_alias = np.degrees(np.arcsin(np.clip(arg, -1, 1)))
+        ax.plot(np.where(vis, th_alias, np.nan), f_grid,
+                color="white", ls=":", lw=0.9, alpha=0.8,
+                label=("grating lobe k*v/(f*d)" if k == 1 else None))
 
     ax.set_xlabel("DoA angle theta [deg]")
     ax.set_ylabel("bin center frequency [Hz]")
