@@ -59,21 +59,27 @@ def fractional_delay(x, tau, fs):
 
 
 def simulate(theta_deg, snr_db, fs=FS, duration=DURATION, d=D, v=V,
-             gain_spread=0.2, seed=42, fhigh=None):
+             gain_spread=0.2, seed=42, fhigh=None, theta2_deg=None, g2=1.0):
     """Simulate one 6-channel recording of a noise source at theta_deg.
+
+    Optionally a SECOND, independent noise source at theta2_deg (its own
+    white noise realization, like a second loudspeaker) with amplitude
+    g2 is added. If theta2_deg is None, only one source is simulated.
 
     Returns (x, gains) with x of shape (M, N): channel 1 = x[0].
     """
     rng = np.random.default_rng(seed)
     n = int(round(duration * fs))
 
-    # Transmitted signal: white Gaussian noise (optionally lowpassed)
-    s = rng.standard_normal(n)
-    if fhigh is not None:
-        S = np.fft.rfft(s)
-        f = np.fft.rfftfreq(n, d=1.0 / fs)
-        S[f > fhigh] = 0
-        s = np.fft.irfft(S, n=n)
+    def make_signal():
+        # Transmitted signal: white Gaussian noise (opt. lowpassed)
+        s = rng.standard_normal(n)
+        if fhigh is not None:
+            S = np.fft.rfft(s)
+            f = np.fft.rfftfreq(n, d=1.0 / fs)
+            S[f > fhigh] = 0
+            s = np.fft.irfft(S, n=n)
+        return s
 
     # Microphone positions about the ARRAY CENTRE (rotation point)
     pos = (np.arange(M) - (M - 1) / 2) * d          # (M,)
@@ -84,10 +90,18 @@ def simulate(theta_deg, snr_db, fs=FS, duration=DURATION, d=D, v=V,
     # Per-channel SNR: noise std relative to received signal std
     sigma_n = 10 ** (-snr_db / 20)
 
+    # Sources: (angle [deg], signal, amplitude). Independent realizations.
+    sources = [(theta_deg, make_signal(), 1.0)]
+    if theta2_deg is not None:
+        sources.append((theta2_deg, make_signal(), g2))
+
     x = np.zeros((M, n))
-    for m in range(M):
-        tau = pos[m] * np.sin(np.deg2rad(theta_deg)) / v
-        x[m] = gains[m] * fractional_delay(s, tau, fs)             + gains[m] * sigma_n * rng.standard_normal(n)
+    noise = rng.standard_normal((M, n))            # iid per channel
+    for th, sig, g in sources:
+        taus = pos * np.sin(np.deg2rad(th)) / v
+        for m in range(M):
+            x[m] = x[m] + g * fractional_delay(sig, taus[m], fs)
+    x = gains[:, None] * (x + sigma_n * noise)
     return x, gains
 
 
@@ -104,7 +118,8 @@ def write_recording(x, theta_deg, outdir, fs=FS, scale=8000.0):
 
 
 def write_conditions(theta_deg, snr_db, gains, outdir, fs=FS,
-                     duration=DURATION, d=D, v=V, seed=42, fhigh=None):
+                     duration=DURATION, d=D, v=V, seed=42, fhigh=None,
+                     theta2_deg=None, g2=1.0):
     """Document the generation conditions next to the wav files."""
     pos = (np.arange(M) - (M - 1) / 2) * d
     lines = [
@@ -117,6 +132,9 @@ def write_conditions(theta_deg, snr_db, gains, outdir, fs=FS,
         f"  (aperture {(M - 1) * d:.2f} m), rotated about its centre.",
         f"- Source: noise source at theta = {theta_deg} deg",
         f"  (theta = 0 is broadside). Far-field plane wave assumed.",
+        (f"- Second source: theta2 = {theta2_deg} deg, amplitude {g2:g},"
+         " INDEPENDENT noise realization")
+        if theta2_deg is not None else "- Single source.",
         f"- Speed of sound: v = {v:.0f} m/s",
         "",
         "SIGNAL AND FILES",
@@ -172,23 +190,36 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--gain-spread", type=float, default=0.2,
                    help="mic gain spread (+/- fraction, default 0.2)")
+    p.add_argument("--theta2", type=float, default=None,
+                   help="second source angle [deg] (default: none)")
+    p.add_argument("--g2", type=float, default=1.0,
+                   help="second source amplitude (default 1.0)")
     p.add_argument("--outdir", type=str, default="simulated",
                    help="output base directory")
     args = p.parse_args()
 
-    subdir = Path(args.outdir) / f"1 source {args.theta:.0f} degrees"
-    print(f"Simulating {M} channels, theta = {args.theta:.0f} deg, "
-          f"SNR = {args.snr:.0f} dB, {args.duration:.1f} s @ {args.fs} Hz")
+    if args.theta2 is None:
+        subdir = Path(args.outdir) / f"1 source {args.theta:.0f} degrees"
+    else:
+        subdir = Path(args.outdir) / (f"2 sources {args.theta:.0f} "
+                                     f"and {args.theta2:.0f} degrees")
+    print(f"Simulating {M} channels, theta = {args.theta:.0f} deg"
+          + (f", theta2 = {args.theta2:.0f} deg"
+             if args.theta2 is not None else "")
+          + f", SNR = {args.snr:.0f} dB, "
+          f"{args.duration:.1f} s @ {args.fs} Hz")
 
     x, gains = simulate(args.theta, args.snr, fs=args.fs,
                        duration=args.duration, d=args.d, v=args.v,
                        gain_spread=args.gain_spread, seed=args.seed,
-                       fhigh=args.fhigh)
+                       fhigh=args.fhigh, theta2_deg=args.theta2,
+                       g2=args.g2)
 
     write_recording(x, args.theta, subdir, fs=args.fs)
     write_conditions(args.theta, args.snr, gains, subdir, fs=args.fs,
                      duration=args.duration, d=args.d, v=args.v,
-                     seed=args.seed, fhigh=args.fhigh)
+                     seed=args.seed, fhigh=args.fhigh,
+                     theta2_deg=args.theta2, g2=args.g2)
     print("Done. Stack the 6 files into a "
           f"{M} x {int(args.duration * args.fs)} matrix and go beamform.")
 
