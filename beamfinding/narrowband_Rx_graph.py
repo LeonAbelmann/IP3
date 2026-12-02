@@ -54,6 +54,9 @@ def main():
                    help="highest plotted angle [deg] (default 180)")
     p.add_argument("--method", choices=["mbf", "mvdr"], default="mbf",
                    help="beamformer (default mbf)")
+    p.add_argument("--scale", choices=["db", "linear"], default="db",
+                   help="color scale (default db; linear shows the global "
+                        "picture, dB the low-power detail)")
     p.add_argument("--duration", type=float, default=10.0,
                    help="simulated recording length [s] (default 10)")
     p.add_argument("--db-floor", type=float, default=40.0,
@@ -79,20 +82,29 @@ def main():
 
     # --- 2. Spatial spectrum per bin -> image ------------------------------
     beamformer = mvdr if args.method == "mvdr" else matchedbeamformer
-    spec_db = np.full((len(sel), len(th_range)), -np.inf)
+    spec = np.full((len(sel), len(th_range)), np.nan)
     for row, k in enumerate(sel):
-        P = beamformer(Rx_all[k], th_range, M, d, v, f_bins[k])
-        spec_db[row] = 10 * np.log10(np.fmax(P, 1e-16))
+        spec[row] = beamformer(Rx_all[k], th_range, M, d, v, f_bins[k])
 
-    spec_db -= spec_db.max()                  # global normalization
+    spec /= spec.max()                        # global normalization
     freqs = f_bins[sel]
 
     # --- 3. Plot ------------------------------------------------------------
     fig, ax = plt.subplots(figsize=(11, 6))
-    im = ax.imshow(spec_db, origin="lower", aspect="auto", cmap="magma",
+    cmap = "magma"
+    if args.scale == "db":
+        image = 10 * np.log10(np.fmax(spec, 1e-16))
+        vmin, vmax = -args.db_floor, 0.0
+        cbar_label = "power [dB rel. max]"
+    else:
+        image = spec
+        vmin, vmax = 0.0, 1.0
+        cbar_label = "power [linear, rel. max]"
+        cmap = "viridis"
+    im = ax.imshow(image, origin="lower", aspect="auto", cmap=cmap,
                    extent=[args.thmin, args.thmax, freqs[0] - (fs / args.nperseg) / 2,
                            freqs[-1] + (fs / args.nperseg) / 2],
-                   vmin=-args.db_floor, vmax=0, interpolation="nearest")
+                   vmin=vmin, vmax=vmax, interpolation="nearest")
 
     ax.axvline(args.theta, color="cyan", ls=":", lw=1.5,
                label=f"true source: {args.theta:+.0f} deg")
@@ -104,9 +116,10 @@ def main():
 
     ax.set_xlabel("DoA angle theta [deg]")
     ax.set_ylabel("bin center frequency [Hz]")
-    ax.set_title(f"{args.method} spatial spectrum per frequency bin "
+    ax.set_title(f"{args.method} spatial spectrum per frequency bin, "
+                 f"{args.scale} scale "
                  f"(simulated: {args.snr:.0f} dB SNR, nperseg={args.nperseg})")
-    fig.colorbar(im, ax=ax, label="power [dB rel. max]")
+    fig.colorbar(im, ax=ax, label=cbar_label)
     ax.legend(loc="lower right", fontsize=9)
     fig.tight_layout()
 
