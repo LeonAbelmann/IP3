@@ -42,6 +42,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--theta", type=float, default=30.0,
                    help="true source angle [deg] (default 30)")
+    p.add_argument("--theta2", type=float, default=None,
+                   help="second source angle [deg] (default: single source)")
     p.add_argument("--snr", type=float, default=30.0,
                    help="per-channel SNR [dB] (default 30)")
     p.add_argument("--nperseg", type=int, default=512,
@@ -73,7 +75,8 @@ def main():
     # --- 1. Simulated recording and per-bin covariances ---------------------
     X, gains = simulate(args.theta, args.snr, fs=fs,
                         duration=args.duration, d=d, v=v,
-                        gain_spread=0.2, seed=42)
+                        gain_spread=0.2, seed=42,
+                        theta2_deg=args.theta2)
     f_bins, Rx_all = narrowband_Rx(X, fs, args.nperseg)
 
     # select bins up to fmax (skip DC bin 0)
@@ -111,6 +114,11 @@ def main():
                label=f"true source: {args.theta:+.0f} deg")
     ax.axvline(180 - args.theta, color="cyan", ls=":", lw=0.8, alpha=0.5,
                label=f"mirror 180-theta: {180 - args.theta:+.0f} deg")
+    if args.theta2 is not None:
+        ax.axvline(args.theta2, color="lime", ls=":", lw=1.5,
+                   label=f"true source 2: {args.theta2:+.0f} deg")
+        ax.axvline(180 - args.theta2, color="lime", ls=":", lw=0.8,
+                   alpha=0.5)
     f_alias = v / (2 * d)
     ax.axhline(f_alias, color="white", ls="--", lw=1,
                label=f"aliasing limit v/(2d) = {f_alias:.0f} Hz")
@@ -119,16 +127,20 @@ def main():
     # Each ridge k enters view at f = k*v/(d*(1+sin(theta0))) at -90 deg and
     # sweeps upward toward the source direction as f grows.
     f_grid = np.linspace(max(freqs[0], 1.0), freqs[-1], 400)
-    s0 = np.sin(np.deg2rad(args.theta))
-    for k in range(1, 5):
-        arg = s0 - k * v / (f_grid * d)
-        vis = np.abs(arg) <= 1
-        if not np.any(vis):
-            continue
-        th_alias = np.degrees(np.arcsin(np.clip(arg, -1, 1)))
-        ax.plot(np.where(vis, th_alias, np.nan), f_grid,
-                color="white", ls=":", lw=0.9, alpha=0.8,
-                label=("grating lobe k*v/(f*d)" if k == 1 else None))
+    src_angles = [args.theta] + ([args.theta2]
+                                 if args.theta2 is not None else [])
+    for s_idx, th_src in enumerate(src_angles):
+        s0 = np.sin(np.deg2rad(th_src))
+        for k in range(1, 5):
+            arg = s0 - k * v / (f_grid * d)
+            vis = np.abs(arg) <= 1
+            if not np.any(vis):
+                continue
+            th_alias = np.degrees(np.arcsin(np.clip(arg, -1, 1)))
+            ax.plot(np.where(vis, th_alias, np.nan), f_grid,
+                    color="white", ls=":", lw=0.9, alpha=0.8,
+                    label=("grating lobes k*v/(f*d)"
+                           if (k == 1 and s_idx == 0) else None))
 
     ax.set_xlabel("DoA angle theta [deg]")
     ax.set_ylabel("bin center frequency [Hz]")
@@ -140,14 +152,33 @@ def main():
     fig.tight_layout()
 
     # --- 4. Quick numeric verdict, consistent with narrowband_Rx.py --------
+    th_deg = np.degrees(th_range)
     errors = []
+    both_found = []
     for row, k in enumerate(sel):
-        if f_bins[k] <= f_alias:
-            th_hat = np.degrees(th_range[np.argmax(
-                beamformer(Rx_all[k], th_range, M, d, v, f_bins[k]))])
-            errors.append(abs(th_hat - args.theta))
-    print(f"median |DoA error| below the aliasing limit: "
-          f"{np.median(errors):.2f} deg")
+        if f_bins[k] > f_alias:
+            continue
+        P = beamformer(Rx_all[k], th_range, M, d, v, f_bins[k])
+        if args.theta2 is None:
+            errors.append(abs(th_deg[np.argmax(P)] - args.theta))
+        else:
+            # greedy top-2 peak picking, at least 5 deg apart
+            peaks = []
+            for i in np.argsort(P)[::-1]:
+                if all(abs(th_deg[i] - p) > 5.0 for p in peaks):
+                    peaks.append(th_deg[i])
+                if len(peaks) == 2:
+                    break
+            ok1 = any(abs(p - args.theta) < 2.0 for p in peaks)
+            ok2 = any(abs(p - args.theta2) < 2.0 for p in peaks)
+            both_found.append(ok1 and ok2)
+    if args.theta2 is None:
+        print(f"median |DoA error| below the aliasing limit: "
+              f"{np.median(errors):.2f} deg")
+    else:
+        print(f"bins below aliasing limit recovering BOTH sources: "
+              f"{sum(both_found)}/{len(both_found)} "
+              f"(within 2 deg, peaks >5 deg apart)")
 
     if args.save:
         fig.savefig(args.save, dpi=150)
