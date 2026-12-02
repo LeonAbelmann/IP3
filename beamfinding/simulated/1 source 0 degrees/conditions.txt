@@ -1,0 +1,37 @@
+SIMULATED LINEAR ARRAY RECORDING (mimics the real M3/M4 data)
+==============================================================
+Generated: 2026-12-01T19:58:37
+
+SETUP
+- Array: 6 microphones, uniform linear, spacing d = 0.10 m
+  (aperture 0.50 m), rotated about its centre.
+- Source: noise source at theta = 0.0 deg
+  (theta = 0 is broadside). Far-field plane wave assumed.
+- Speed of sound: v = 343 m/s
+
+SIGNAL AND FILES
+- Transmitted: white Gaussian noise, Fs = 48000 Hz, 10.0 s (full band, like the real data)
+- Per-channel SNR: 20.0 dB
+- Random seed: 42
+- Files: lineararray_1src00deg_channel_<N>.wav, N = 1..6, mono 16-bit.
+- The 6 files are sample-synchronous: load and stack into a
+  6 x 480000 matrix.
+
+MICROPHONE POSITIONS AND SIMULATED SENSITIVITIES
+(positions x_m about the array centre; delays tau_m = x_m sin(theta)/v)
+  mic 1: x = -0.25 m, gain = 1.077, tau = -0.0000 ms
+  mic 2: x = -0.15 m, gain = 0.829, tau = -0.0000 ms
+  mic 3: x = -0.05 m, gain = 0.926, tau = -0.0000 ms
+  mic 4: x = +0.05 m, gain = 1.046, tau = +0.0000 ms
+  mic 5: x = +0.15 m, gain = 0.941, tau = +0.0000 ms
+  mic 6: x = +0.25 m, gain = 0.835, tau = +0.0000 ms
+
+THINGS TO BE AWARE OF
+- RMS levels differ across channels: this is the simulated
+  unequal microphone sensitivity (see calibration, Ch. 10),
+  NOT a property of the sound field.
+- Spatial aliasing: with d = 0.10 m the array is unambiguous
+  only below f = v/(2d) = 1715 Hz. Choose your
+  frequency band accordingly.
+- Delays are exact (FFT fractional delay), so a correct
+  estimator should localize the source without bias.

@@ -140,10 +140,10 @@ def main():
     f_alias = v / (2 * d)
     # every bin in [250, 1600] Hz, decimated to ~10-Hz-spaced report lines
     sel = [(i, f) for i, f in enumerate(f_bins)
-           if 250 <= f <= 1600 and i % 8 == 0]
+           if 250 <= f <= 1600 and i % 1 == 0]
     # plus a few above the aliasing limit to demonstrate grating lobes
     hi = [(i, f) for i, f in enumerate(f_bins)
-          if 2000 <= f <= 3000 and i % 40 == 0]
+          if 2000 <= f <= 3000 and i % 1 == 0]
 
     errors = []
     for i, f in sel + hi:
