@@ -99,6 +99,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--theta", type=float, default=30.0,
                    help="true source angle [deg] (default 30)")
+    p.add_argument("--theta2", type=float, default=None,
+                   help="second source angle [deg] (default: single source)")
     p.add_argument("--snr", type=float, default=30.0,
                    help="per-channel SNR [dB] (default 30)")
     p.add_argument("--nperseg", type=int, default=512,
@@ -116,7 +118,8 @@ def main():
     # --- 1. Simulated recording ---------------------------------------------
     X, gains = simulate(args.theta, args.snr, fs=fs,
                         duration=args.duration, d=d, v=v,
-                        gain_spread=0.2, seed=42)
+                        gain_spread=0.2, seed=42,
+                        theta2_deg=args.theta2)
     print(f"Simulated: {M} mics, source at {args.theta:.0f} deg, "
           f"SNR {args.snr:.0f} dB, {X.shape[1]} samples @ {fs} Hz")
     print(f"Mic gains (unequal, by construction): "
@@ -145,28 +148,58 @@ def main():
     hi = [(i, f) for i, f in enumerate(f_bins)
           if 2000 <= f <= 3000 and i % 40 == 0]
 
+    def top2(P, th_deg, min_sep=5.0):
+        """Greedy top-2 peak picking, at least min_sep deg apart."""
+        peaks = []
+        for i in np.argsort(P)[::-1]:
+            if all(abs(th_deg[i] - p) > min_sep for p in peaks):
+                peaks.append(th_deg[i])
+            if len(peaks) == 2:
+                break
+        return peaks
+
+    th_deg = np.degrees(th_range)
     errors = []
+    both_found = []
     for i, f in sel + hi:
-        th_hat = estimate_doa(Rx_all[i], th_range, M, d, v, f,
-                              method=args.method)
-        err = th_hat - args.theta
         remark = "aliasing regime!" if f > f_alias else ""
-        print(f"{f:10.0f} {th_hat:16.2f} {err:12.2f}   {remark}")
-        if f <= f_alias:
-            errors.append(abs(err))
+        if args.theta2 is None:
+            th_hat = estimate_doa(Rx_all[i], th_range, M, d, v, f,
+                                  method=args.method)
+            err = th_hat - args.theta
+            print(f"{f:10.0f} {th_hat:16.2f} {err:12.2f}   {remark}")
+            if f <= f_alias:
+                errors.append(abs(err))
+        else:
+            P = (mvdr if args.method == "mvdr" else matchedbeamformer)(
+                Rx_all[i], th_range, M, d, v, f)
+            peaks = top2(P, th_deg)
+            found = "/".join(f"{p:+.2f}" for p in peaks)
+            ok = (any(abs(p - args.theta) < 2.0 for p in peaks)
+                  and any(abs(p - args.theta2) < 2.0 for p in peaks))
+            print(f"{f:10.0f} {found:>22s}   {'BOTH' if ok else 'miss'}"
+                  f"   {remark}")
+            if f <= f_alias:
+                both_found.append(ok)
 
     # --- 4. Verdict ----------------------------------------------------------
-    errors = np.array(errors)
     print("-" * 62)
-    print(f"Validation ({args.method}): median |error| over the "
-          f"unambiguous band: {np.median(errors):.2f} deg")
-    print(f"  grid resolution is 0.25 deg, so ~0.1 deg is perfect")
-    if np.median(errors) > 5:
-        print("  CHECK CONVENTIONS: is the error close to "
-              f"{-2 * args.theta:.0f} deg? Then a phase/sign is flipped.")
+    if args.theta2 is None:
+        errors = np.array(errors)
+        print(f"Validation ({args.method}): median |error| over the "
+              f"unambiguous band: {np.median(errors):.2f} deg")
+        print(f"  grid resolution is 0.25 deg, so ~0.1 deg is perfect")
+        if np.median(errors) > 5:
+            print("  CHECK CONVENTIONS: is the error close to "
+                  f"{-2 * args.theta:.0f} deg? Then a phase/sign is flipped.")
+        else:
+            print("  End-to-end pipeline validated: wav -> STFT -> "
+                  "Rx per bin -> beamformer -> DoA.")
     else:
-        print("  End-to-end pipeline validated: wav -> STFT -> "
-              "Rx per bin -> beamformer -> DoA.")
+        print(f"Validation ({args.method}): bins recovering BOTH sources: "
+              f"{sum(both_found)}/{len(both_found)} "
+              f"(within 2 deg, peaks > 5 deg apart)")
+        print("  Two-source end-to-end pipeline validation.")
 
 
 if __name__ == "__main__":
