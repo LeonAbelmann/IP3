@@ -34,18 +34,27 @@ Plots the raw data, the filtered data and the SEE in one graph
 
 Usage:
     python shannon_energy.py                       # P = 0.999
+    python shannon_energy.py --play filtered      # + playback with cursor
     python shannon_energy.py --percentile 1.0      # naive max|x| scaling
     python shannon_energy.py --percentile 0.95 --see-cutoff 20
 
-Requires: numpy, scipy, matplotlib
+Playback (--play): plays the selected signal over the default audio
+output while a cursor moves over the graph, like filter.py. Choose
+'original' (raw recording), 'filtered' (bandpassed) or 'normalized'
+(the normalized, clipped filtered signal that the Shannon energy is
+computed from). Requires sounddevice.
+
+Requires: numpy, scipy, matplotlib, (sounddevice for --play)
 """
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import sounddevice as sd
 from scipy import signal
 from scipy.io import wavfile
 
@@ -111,6 +120,13 @@ def main():
                         help="envelope lowpass cutoff [Hz] (default 15)")
     parser.add_argument("--no-clip", action="store_true",
                         help="do not clip the normalized data to [-1, 1]")
+    parser.add_argument("--play",
+                        choices=["off", "original", "filtered", "normalized"],
+                        default="off",
+                        help="play audio with a moving cursor: 'original' "
+                             "raw recording, 'filtered' bandpassed, "
+                             "'normalized' normalized+clipped filtered "
+                             "signal (default off)")
     parser.add_argument("--save", type=str, default=None,
                         help="also save the figure to this .png/.pdf file")
     args = parser.parse_args()
@@ -181,6 +197,37 @@ def main():
     h2, l2 = ax2.get_legend_handles_labels()
     ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
     fig.tight_layout()
+
+    # --- 5. Optional playback with a moving cursor (as in filter.py) -----
+    if args.play != "off":
+        import sounddevice as sd  # noqa: F811 (imported here to keep the
+        #                              import optional at module level)
+        audio = {"original": data, "filtered": filtered,
+                 "normalized": filt_n}[args.play]
+        audio_seg, t_start = audio[sl].copy(), t_plot[0]
+        y_margin = 1.05 * max(1.0, np.max(np.abs(raw_n[sl])),
+                              np.max(np.abs(filt_n[sl])))
+        ax.set_ylim(-y_margin, y_margin)
+        line, = ax.plot([], [], color="black", lw=1.5)  # playback cursor
+        duration = len(audio_seg) / fs
+        print(f"Playing section {t_plot[0]:.1f}-{t_plot[-1]:.1f} s "
+              f"({args.play}, {duration:.1f} s)...")
+        sd.play(audio_seg, fs)
+        t0 = time.perf_counter()
+        try:
+            while True:
+                elapsed = time.perf_counter() - t0
+                if elapsed >= duration or not sd.get_stream().active:
+                    break
+                current = t_start + elapsed
+                line.set_data([current, current], [-y_margin, y_margin])
+                plt.pause(0.05)
+            sd.wait()
+        except Exception:
+            sd.stop()
+            raise
+        finally:
+            print("Done.")
 
     if args.save:
         fig.savefig(args.save, dpi=150)
