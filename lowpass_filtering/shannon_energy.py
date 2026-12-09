@@ -218,8 +218,19 @@ def main():
         ax.set_ylim(-y_margin, y_margin)
         line, = ax.plot([], [], color="black", lw=1.5)  # playback cursor
         duration = len(audio_seg) / fs
+
+        # Resample for PLAYBACK ONLY to the native device rate (48 kHz).
+        # Measured with sync_test.py on macOS: the 4 kHz CoreAudio path
+        # runs ~3% slow (1 s over 30 s), so the cursor overtakes the
+        # sound. At 48 kHz the sync is exact. Analysis stays at fs.
+        PLAY_FS = 48000
+        g = np.gcd(fs, PLAY_FS)
+        audio_play = signal.resample_poly(audio_seg,
+                                          PLAY_FS // g, fs // g)
+
         print(f"Playing section {t_plot[0]:.1f}-{t_plot[-1]:.1f} s "
-              f"({args.play}, {duration:.1f} s)...")
+              f"({args.play}, {duration:.1f} s, "
+              f"playback resampled {fs} -> {PLAY_FS} Hz)...")
         # Show the window and do the FIRST full draw while it is still
         # silent, so the cursor does not start behind the sound.
         # NOTE: no blitting here (copy_from_bbox/restore_region): it is
@@ -229,7 +240,7 @@ def main():
         # each re-render cheap enough for the audio callback thread to
         # keep up.
         plt.pause(0.01)
-        sd.play(audio_seg, fs)
+        sd.play(audio_play, PLAY_FS)
         stream = sd.get_stream()
         t0 = time.perf_counter()
         try:
