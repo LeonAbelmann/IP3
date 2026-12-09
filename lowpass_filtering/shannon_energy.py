@@ -220,15 +220,15 @@ def main():
         duration = len(audio_seg) / fs
         print(f"Playing section {t_plot[0]:.1f}-{t_plot[-1]:.1f} s "
               f"({args.play}, {duration:.1f} s)...")
-        # force the FIRST full draw while it is still silent, so the
-        # cursor does not start behind the sound
-        fig.canvas.draw()
-        # cache the rendered figure as background; from now on we only
-        # redraw the cursor (blitting). Full re-renders of ~100k-sample
-        # traces at 20 fps starve the audio callback thread (GIL), the
-        # sound device buffer underruns, and the sound falls behind the
-        # wall-clock cursor. Blitting removes the re-render entirely.
-        bg = fig.canvas.copy_from_bbox(fig.bbox)
+        # Show the window and do the FIRST full draw while it is still
+        # silent, so the cursor does not start behind the sound.
+        # NOTE: no blitting here (copy_from_bbox/restore_region): it is
+        # unreliable on the macOS backend (the window never appears).
+        # The cursor/sound desync is prevented by the display decimation
+        # above (~4000 points per trace instead of ~100k), which makes
+        # each re-render cheap enough for the audio callback thread to
+        # keep up.
+        plt.pause(0.01)
         sd.play(audio_seg, fs)
         t0 = time.perf_counter()
         try:
@@ -238,11 +238,7 @@ def main():
                     break
                 current = t_start + elapsed
                 line.set_data([current, current], [-y_margin, y_margin])
-                fig.canvas.restore_region(bg)
-                ax.draw_artist(line)
-                fig.canvas.blit(fig.bbox)
-                fig.canvas.flush_events()
-                time.sleep(0.03)   # let the audio callback thread run
+                plt.pause(0.04)
             sd.wait()
         except Exception:
             sd.stop()
