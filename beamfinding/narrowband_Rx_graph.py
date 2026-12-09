@@ -96,7 +96,7 @@ def main():
     freqs = f_bins[sel]
 
     # --- 3. Plot ------------------------------------------------------------
-    fig, ax = plt.subplots(figsize=(11, 6))
+    fig, ax = plt.subplots(figsize=(11, 6), layout="constrained")
     cmap = "magma"
     if args.scale == "db":
         image = 10 * np.log10(np.fmax(spec, 1e-16))
@@ -154,8 +154,10 @@ def main():
                  f"{args.scale} scale "
                  f"(simulated: {args.snr:.0f} dB SNR, nperseg={args.nperseg})")
     fig.colorbar(im, ax=ax, label=cbar_label)
-    ax.legend(loc="lower right", fontsize=9)
-    fig.tight_layout()
+    # legend outside the plot: figure-level legend to the right,
+    # next to the colorbar ("outside ..." needs layout="constrained")
+    handles, labels = ax.get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside center right", fontsize=9)
 
     # --- 4. Quick numeric verdict, consistent with narrowband_Rx.py --------
     th_deg = np.degrees(th_range)
