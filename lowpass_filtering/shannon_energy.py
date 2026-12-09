@@ -61,7 +61,7 @@ from scipy.io import wavfile
 from filter import AUDIO_FILE, load_audio, butterworth_bandpass
 
 # --- Display settings --------------------------------------------------------
-SECTION = (12.0, 25.0)     # seconds; None = whole file
+SECTION = None #(12.0, 25.0)     # seconds; None = whole file
 
 # --- Normalization settings (assignment 4.5.3) -------------------------------
 NORMALIZE_PERCENTILE = 0.999   # fraction of |x| samples below x_thres
