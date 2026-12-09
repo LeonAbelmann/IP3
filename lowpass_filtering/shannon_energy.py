@@ -230,10 +230,16 @@ def main():
         # keep up.
         plt.pause(0.01)
         sd.play(audio_seg, fs)
+        stream = sd.get_stream()
         t0 = time.perf_counter()
         try:
             while True:
-                elapsed = time.perf_counter() - t0
+                # Cursor on the AUDIO device clock, not the wall clock:
+                # stream.time is the amount of audio actually delivered,
+                # so the cursor stays glued to what you hear even if the
+                # device has a large output latency or clock drift.
+                elapsed = stream.time if stream is not None \
+                    else time.perf_counter() - t0
                 if elapsed >= duration or not sd.get_stream().active:
                     break
                 current = t_start + elapsed
