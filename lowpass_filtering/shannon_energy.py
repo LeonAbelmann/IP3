@@ -54,7 +54,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-import sounddevice as sd
 from scipy import signal
 from scipy.io import wavfile
 
