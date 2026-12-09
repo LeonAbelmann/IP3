@@ -70,7 +70,9 @@ def main():
 
     # --- Simulation settings (match simulate_array.py defaults) -----------
     M, d, v, fs = 6, 0.10, 343.0, 48000
-    th_range = np.deg2rad(np.arange(args.thmin, args.thmax + 0.5, 0.5))
+    th_min = max(args.thmin, -180.0)      # restrict angular axis to -180..+180
+    th_max = min(args.thmax, 180.0)
+    th_range = np.deg2rad(np.arange(th_min, th_max + 0.5, 0.5))
 
     # --- 1. Simulated recording and per-bin covariances ---------------------
     X, gains = simulate(args.theta, args.snr, fs=fs,
@@ -106,9 +108,13 @@ def main():
         cbar_label = "power [linear, rel. max]"
         cmap = "viridis"
     im = ax.imshow(image, origin="lower", aspect="auto", cmap=cmap,
-                   extent=[args.thmin, args.thmax, freqs[0] - (fs / args.nperseg) / 2,
+                   extent=[th_min, th_max, freqs[0] - (fs / args.nperseg) / 2,
                            freqs[-1] + (fs / args.nperseg) / 2],
                    vmin=vmin, vmax=vmax, interpolation="nearest")
+
+    # mark the array endfire directions (+/-90 deg)
+    ax.axvline(-90, color="red", lw=1, alpha=0.7)
+    ax.axvline(+90, color="red", lw=1, alpha=0.7, label="endfire +/-90 deg")
 
     ax.axvline(args.theta, color="cyan", ls=":", lw=1.5,
                label=f"true source: {args.theta:+.0f} deg")
