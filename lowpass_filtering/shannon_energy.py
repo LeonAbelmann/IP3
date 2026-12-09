@@ -239,7 +239,14 @@ def main():
         # above (~4000 points per trace instead of ~100k), which makes
         # each re-render cheap enough for the audio callback thread to
         # keep up.
-        plt.pause(0.01)
+        # macOS: the first render must be FORCED and given event-loop
+        # time before the audio starts, otherwise the window stays an
+        # empty gray box until playback ends. show(block=False) maps the
+        # window, canvas.draw() renders, and the pause lets the event
+        # loop actually paint it.
+        plt.show(block=False)
+        fig.canvas.draw()
+        plt.pause(0.2)
         sd.play(audio_play, PLAY_FS)
         stream = sd.get_stream()
         t0 = time.perf_counter()
