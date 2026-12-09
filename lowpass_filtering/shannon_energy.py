@@ -171,13 +171,22 @@ def main():
         sl = slice(None)
     t_plot = t[sl]
 
+    # Decimate for DISPLAY only: the 13 s section holds ~52k samples, and
+    # redrawing 3 traces of 52k points 20x/s makes the playback cursor lag
+    # behind the sound. ~4000 points is already more than screen pixels.
+    # The full-resolution data is still used for all computations.
+    DISPLAY_MAX_POINTS = 4000
+    step = max(1, len(t_plot) // DISPLAY_MAX_POINTS)
+    t_d = t_plot[::step]
+
     fig, ax = plt.subplots(figsize=(12, 5))
-    ax.plot(t_plot, raw_n[sl], lw=0.5, color="tab:blue", alpha=0.6,
+    ax.plot(t_d, raw_n[sl][::step], lw=0.5, color="tab:blue", alpha=0.6,
             label="raw (normalized)")
-    ax.plot(t_plot, filt_n[sl], lw=0.7, color="tab:red",
+    ax.plot(t_d, filt_n[sl][::step], lw=0.7, color="tab:red",
             label="filtered (normalized)")
     ax.axhline(1.0, color="grey", ls=":", lw=1)
     ax.axhline(-1.0, color="grey", ls=":", lw=1)
+    ax.set_xlim(t_plot[0], t_plot[-1])
     ax.set_xlabel("Time [s]")
     ax.set_ylabel("Normalized amplitude [-]")
     ax.set_title(f"Shannon energy envelope "
@@ -186,7 +195,7 @@ def main():
     ax.grid(True, alpha=0.3)
 
     ax2 = ax.twinx()
-    ax2.plot(t_plot, SEE[sl], lw=1.5, color="tab:green",
+    ax2.plot(t_d, SEE[sl][::step], lw=1.5, color="tab:green",
              label="SEE (Shannon energy envelope)")
     ax2.set_ylabel("Shannon energy envelope [-]", color="tab:green")
     ax2.tick_params(axis="y", labelcolor="tab:green")
@@ -211,6 +220,9 @@ def main():
         duration = len(audio_seg) / fs
         print(f"Playing section {t_plot[0]:.1f}-{t_plot[-1]:.1f} s "
               f"({args.play}, {duration:.1f} s)...")
+        # force the (slow) FIRST full draw while it is still silent, so the
+        # cursor does not start several hundred ms behind the sound
+        fig.canvas.draw()
         sd.play(audio_seg, fs)
         t0 = time.perf_counter()
         try:
