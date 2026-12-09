@@ -1,0 +1,192 @@
+"""
+IP3 - M1 (assignment 4.5.3): normalization + Shannon energy envelope.
+
+Based on filter.py: loads the heart sound recording, applies the
+zero-phase Butterworth bandpass (10-800 Hz), then:
+
+1. ROBUST NORMALIZATION (section 4.5.1, made robust):
+       x_n = x / x_thres,   x_thres = percentile(|x_ref|, 100 * P)
+   where P (0..1) is the fraction of |x| samples below the threshold.
+   P = 1 gives the naive normalization of 4.5.1 (x_thres = max|x|),
+   which lets the impulsive artifacts set the scale. P = 0.999 ignores
+   the top 0.1 percent (artifacts) so the heart sounds land near the
+   working range of the Shannon nonlinearity.
+   By default x_thres is computed on the FILTERED signal (the bandpass
+   has already removed the out-of-band artifacts, so its |x| percentile
+   is a meaningful S1/S2 scale) and the SAME threshold is then applied
+   to the raw and the filtered signal, so both remain comparable.
+   Normalized data is clipped to [-1, 1] afterwards: the Shannon
+   function E = -x^2 log(x^2) is decreasing for |x| > 0.61 and becomes
+   NEGATIVE for |x| > 1, so samples above the threshold (artifacts)
+   would otherwise contribute negative "energy".
+
+2. SHANNON ENERGY (section 4.5.2):
+       E(t) = -x_n^2 log(x_n^2)      (0 where x_n = 0)
+   computed with a mask, because log(0) = -inf and 0 * -inf = NaN in
+   floating point, while mathematically -x^2 log(x^2) -> 0 as x -> 0.
+
+3. SHANNON ENERGY ENVELOPE (SEE): E(t) lowpassed at 10-20 Hz
+   (default 15 Hz, Butterworth, zero phase) - the smooth envelope in
+   which S1 and S2 appear as bumps, ready for find_peaks (section 4.6).
+
+Plots the raw data, the filtered data and the SEE in one graph
+(SEE on a right-hand axis).
+
+Usage:
+    python shannon_energy.py                       # P = 0.999
+    python shannon_energy.py --percentile 1.0      # naive max|x| scaling
+    python shannon_energy.py --percentile 0.95 --see-cutoff 20
+
+Requires: numpy, scipy, matplotlib
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+from scipy import signal
+from scipy.io import wavfile
+
+# Reuse the building blocks of filter.py
+from filter import AUDIO_FILE, load_audio, butterworth_bandpass
+
+# --- Display settings --------------------------------------------------------
+SECTION = (12.0, 25.0)     # seconds; None = whole file
+
+# --- Normalization settings (assignment 4.5.3) -------------------------------
+NORMALIZE_PERCENTILE = 0.999   # fraction of |x| samples below x_thres
+                              # 1.0 = naive 4.5.1 normalization (max |x|)
+CLIP_NORMALIZED = True        # clip x_n to [-1, 1] (Shannon stays >= 0)
+
+# --- Shannon Energy Envelope settings (section 4.5.2) ------------------------
+SEE_CUTOFF = 15.0             # lowpass cutoff for the envelope [Hz]
+SEE_ORDER = 2                 # Butterworth order of the envelope filter
+
+
+def normalize(data, x_thres):
+    """Divide by a robust amplitude threshold; optionally clip to [-1, 1].
+
+    Clipping keeps the Shannon energy non-negative: E = -x^2 log(x^2)
+    is negative for |x| > 1, and the samples above x_thres are exactly
+    the artifacts we do NOT want to emphasize anyway.
+    """
+    if x_thres <= 0:
+        raise ValueError(f"x_thres must be > 0, got {x_thres}")
+    x_n = data / x_thres
+    if CLIP_NORMALIZED:
+        x_n = np.clip(x_n, -1.0, 1.0)
+    return x_n
+
+
+def shannon_energy(x):
+    """E(t) = -x^2 log(x^2), defined as exactly 0 where x = 0.
+
+    log(0) = -inf in floating point and 0 * -inf = NaN, so zeros are
+    masked out; mathematically lim(x->0) -x^2 log(x^2) = 0.
+    """
+    x2 = x * x
+    E = np.zeros_like(x2)
+    nz = x2 > 0
+    E[nz] = -x2[nz] * np.log(x2[nz])
+    return E
+
+
+def shannon_envelope(E, fs, cutoff=SEE_CUTOFF, order=SEE_ORDER):
+    """Shannon Energy Envelope: E(t) lowpassed (manual: 10-20 Hz)."""
+    nyquist = fs / 2.0
+    b, a = signal.butter(order, cutoff / nyquist, btype="low")
+    return signal.filtfilt(b, a, E)   # zero phase: peaks stay in place
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Robust normalization + Shannon energy envelope.")
+    parser.add_argument("--percentile", "-p", type=float,
+                        default=NORMALIZE_PERCENTILE,
+                        help="fraction of |x| samples below the threshold "
+                             "x_thres (default 0.999; 1.0 = naive max|x)")
+    parser.add_argument("--see-cutoff", type=float, default=SEE_CUTOFF,
+                        help="envelope lowpass cutoff [Hz] (default 15)")
+    parser.add_argument("--no-clip", action="store_true",
+                        help="do not clip the normalized data to [-1, 1]")
+    parser.add_argument("--save", type=str, default=None,
+                        help="also save the figure to this .png/.pdf file")
+    args = parser.parse_args()
+    if not 0.0 < args.percentile <= 1.0:
+        sys.exit("--percentile must be in (0, 1]")
+    global CLIP_NORMALIZED
+    CLIP_NORMALIZED = not args.no_clip
+
+    if not AUDIO_FILE.exists():
+        sys.exit(f"Audio file not found: {AUDIO_FILE}\n"
+                 f"Place it in the same directory as shannon_energy.py.")
+    data, fs = load_audio(AUDIO_FILE)
+    filtered = butterworth_bandpass(data, fs)
+
+    # --- 1. Robust normalization ------------------------------------------
+    # Threshold from the FILTERED signal (artifacts are gone there), then
+    # applied to both raw and filtered data so they stay comparable.
+    x_thres = np.percentile(np.abs(filtered), 100.0 * args.percentile)
+    print(f"x_thres = percentile(|x_filtered|, {100 * args.percentile:.1f}) "
+          f"= {x_thres:.4f}")
+    print(f"  naive max|x| (raw) = {np.max(np.abs(data)):.4f} "
+          f"-> raw scaling with that would shrink S1/S2 by "
+          f"{np.max(np.abs(data)) / x_thres:.1f}x")
+    raw_n = normalize(data, x_thres)
+    filt_n = normalize(filtered, x_thres)
+
+    # --- 2. Shannon energy of the normalized filtered data ------------------
+    E = shannon_energy(filt_n)
+
+    # --- 3. Shannon Energy Envelope ------------------------------------------
+    SEE = shannon_envelope(E, fs, args.see_cutoff)
+    print(f"SEE: E lowpassed at {args.see_cutoff:.0f} Hz "
+          f"(zero-phase, order {SEE_ORDER}); "
+          f"max SEE = {np.max(SEE):.3f}")
+
+    # --- 4. Plot: raw, filtered, envelope in one graph ------------------------
+    n = len(data)
+    t = np.arange(n) / fs
+    if SECTION is not None:
+        i0, i1 = int(SECTION[0] * fs), min(int(SECTION[1] * fs), n)
+        sl = slice(i0, i1)
+    else:
+        sl = slice(None)
+    t_plot = t[sl]
+
+    fig, ax = plt.subplots(figsize=(12, 5))
+    ax.plot(t_plot, raw_n[sl], lw=0.5, color="tab:blue", alpha=0.6,
+            label="raw (normalized)")
+    ax.plot(t_plot, filt_n[sl], lw=0.7, color="tab:red",
+            label="filtered (normalized)")
+    ax.axhline(1.0, color="grey", ls=":", lw=1)
+    ax.axhline(-1.0, color="grey", ls=":", lw=1)
+    ax.set_xlabel("Time [s]")
+    ax.set_ylabel("Normalized amplitude [-]")
+    ax.set_title(f"Shannon energy envelope "
+                 f"(P = {args.percentile}, x_thres = {x_thres:.3f}, "
+                 f"SEE cutoff {args.see_cutoff:.0f} Hz)")
+    ax.grid(True, alpha=0.3)
+
+    ax2 = ax.twinx()
+    ax2.plot(t_plot, SEE[sl], lw=1.5, color="tab:green",
+             label="SEE (Shannon energy envelope)")
+    ax2.set_ylabel("Shannon energy envelope [-]", color="tab:green")
+    ax2.tick_params(axis="y", labelcolor="tab:green")
+
+    # combined legend
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
+    fig.tight_layout()
+
+    if args.save:
+        fig.savefig(args.save, dpi=150)
+        print(f"saved {args.save}")
+    plt.show()
+
+
+if __name__ == "__main__":
+    main()
