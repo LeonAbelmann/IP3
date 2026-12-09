@@ -248,16 +248,14 @@ def main():
         fig.canvas.draw()
         plt.pause(0.2)
         sd.play(audio_play, PLAY_FS)
-        stream = sd.get_stream()
         t0 = time.perf_counter()
         try:
             while True:
-                # Cursor on the AUDIO device clock, not the wall clock:
-                # stream.time is the amount of audio actually delivered,
-                # so the cursor stays glued to what you hear even if the
-                # device has a large output latency or clock drift.
-                elapsed = stream.time if stream is not None \
-                    else time.perf_counter() - t0
+                # Wall-clock cursor. Reliable now that playback runs at
+                # 48 kHz (measured exact with sync_test.py); the audio
+                # device clock stream.time stays 0 on this macOS setup
+                # and must not be used.
+                elapsed = time.perf_counter() - t0
                 if elapsed >= duration or not sd.get_stream().active:
                     break
                 current = t_start + elapsed
