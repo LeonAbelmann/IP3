@@ -41,7 +41,15 @@ Plots the raw data, the filtered data and the SEE in one graph
 
 Usage:
     python shannon_energy.py                       # P = 0.999
+    python shannon_energy.py --select             # zoom to pick a section
+    python shannon_energy.py --select --play filtered   # + playback of it
     python shannon_energy.py --play filtered      # + playback with cursor
+
+With --select, the first figure is interactive: ZOOM into a clean
+section (two clearly identifiable beats), CLOSE the window, and the
+script reads the zoom coordinates (ax.get_xlim()), then shows a second
+figure of that time frame with its peaks marked and listed. Playback
+is also restricted to the selected frame.
     python shannon_energy.py --percentile 1.0      # naive max|x| scaling
     python shannon_energy.py --percentile 0.95 --see-cutoff 20
 
@@ -136,6 +144,11 @@ def main():
                              "(default 0.25; S1-S2 is ~0.3 s)")
     parser.add_argument("--no-clip", action="store_true",
                         help="do not clip the normalized data to [-1, 1]")
+    parser.add_argument("--select", action="store_true",
+                        help="interactive section selection: zoom into a "
+                             "clean section in the first figure, close it, "
+                             "and get a second figure with the peaks (and "
+                             "playback) restricted to that time frame")
     parser.add_argument("--play",
                         choices=["off", "original", "filtered", "normalized"],
                         default="off",
@@ -244,7 +257,51 @@ def main():
     ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
     fig.tight_layout()
 
-    # --- 5. Optional playback with a moving cursor (as in filter.py) -----
+    # --- 5. Optional interactive section selection ------------------------
+    selected = False
+    if args.select:
+        print("SELECT: zoom into a section with two clearly identifiable "
+              "beats, then CLOSE the window.")
+        plt.show()                        # interactive: zoom, then close
+        x0, x1 = sorted(ax.get_xlim())    # read back the zoom coordinates
+        t0 = float(np.clip(x0, t[0], t[-1]))
+        t1 = float(np.clip(x1, t[0], t[-1]))
+        print(f"selected time frame: {t0:.2f} - {t1:.2f} s")
+        w0, w1 = int(t0 * fs), min(int(t1 * fs) + 1, len(SEE))
+        sl, t_plot = slice(w0, w1), t[w0:w1]
+        selected = True
+
+        in_win = (peak_times >= t0) & (peak_times <= t1)
+        print(f"peaks in selected frame: {in_win.sum()}")
+        if in_win.any():
+            print(f"  peak times in frame [s]: "
+                  f"{np.round(peak_times[in_win], 3)}")
+
+        # second figure: the selected frame, everything marked
+        fig2, axS = plt.subplots(figsize=(12, 5))
+        axS.plot(t_plot, raw_n[sl], lw=0.5, color="tab:blue", alpha=0.6,
+                 label="raw (normalized)")
+        axS.plot(t_plot, filt_n[sl], lw=0.7, color="tab:red",
+                 label="filtered (normalized)")
+        axS.set_xlabel("Time [s]")
+        axS.set_ylabel("Normalized amplitude [-]")
+        axS.set_title(f"Selected section {t0:.2f}-{t1:.2f} s, "
+                      f"{in_win.sum()} peaks")
+        axS.grid(True, alpha=0.3)
+        axS2 = axS.twinx()
+        axS2.plot(t_plot, SEE[sl], lw=1.5, color="tab:green",
+                  label="SEE (Shannon energy envelope)")
+        axS2.set_ylabel("Shannon energy envelope [-]", color="tab:green")
+        axS2.tick_params(axis="y", labelcolor="tab:green")
+        axS2.plot(peak_times[in_win], peak_heights[in_win], "v",
+                  color="black", ms=8, mfc="none", mew=1.5,
+                  label=f"peaks (n={in_win.sum()})")
+        h1, l1 = axS.get_legend_handles_labels()
+        h2, l2 = axS2.get_legend_handles_labels()
+        axS.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
+        fig2.tight_layout()
+
+    # --- 6. Optional playback with a moving cursor (as in filter.py) -----
     if args.play != "off":
         import sounddevice as sd  # noqa: F811 (imported here to keep the
         #                              import optional at module level)
@@ -307,7 +364,7 @@ def main():
             print("Done.")
 
     if args.save:
-        fig.savefig(args.save, dpi=150)
+        (fig2 if selected else fig).savefig(args.save, dpi=150)
         print(f"saved {args.save}")
     plt.show()
 
