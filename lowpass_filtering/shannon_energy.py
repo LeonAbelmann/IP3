@@ -41,9 +41,15 @@ Plots the raw data, the filtered data and the SEE in one graph
 
 Usage:
     python shannon_energy.py                       # P = 0.999
-    python shannon_energy.py --select             # learn from a section
-    python shannon_energy.py --select --apply     # ...and apply to all
+    python shannon_energy.py --select             # learn -> shannon_params.json
+    python shannon_energy.py --select --apply     # learn and apply at once
+    python shannon_energy.py --apply              # apply the SAVED parameters
     python shannon_energy.py --select --play filtered   # + playback of it
+
+Everything learned from the selection (region, peak list, height
+threshold, intervals S and D) is written to a JSON file (--params,
+default shannon_params.json). --apply without --select reads that file,
+so the whole-recording detection can be re-run without zooming again.
 
 With --select, the first figure is interactive:
 step 1: ZOOM into a clean section (at least two clearly identifiable
@@ -69,6 +75,7 @@ Requires: numpy, scipy, matplotlib, (sounddevice for --play)
 """
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -133,6 +140,41 @@ def shannon_envelope(E, fs, cutoff=SEE_CUTOFF, order=SEE_ORDER):
     return signal.filtfilt(b, a, E)   # zero phase: peaks stay in place
 
 
+def apply_learned(SEE_n, t, fs, height, S, D):
+    """find_peaks on the WHOLE recording with learned parameters.
+
+    Prints the result and the alternation check (manual 4.6, step 4),
+    and returns a summary figure of the whole recording with the
+    detected peaks. SEE_n is the globally normalized SEE."""
+    peaks2, props2 = signal.find_peaks(
+        SEE_n, height=height,
+        distance=max(1, int(round(0.8 * S * fs))))
+    peak_times, peak_heights = peaks2 / fs, props2["peak_heights"]
+    print(f"applied to the whole recording: {len(peaks2)} peaks "
+          f"(height >= {height:.2f}, distance >= {0.8 * S:.2f} s)")
+    # robustness check (manual 4.6, step 4): gaps should alternate ~S, ~D
+    g2 = np.diff(peak_times)
+    missed = int(np.sum(g2 > 0.8 * (S + D)))   # ~2 beats in one gap
+    extra = int(np.sum(g2 < 0.6 * S))         # gap < systole
+    print(f"    alternation check: {missed} long gap(s) "
+          f"(missed peak?), {extra} short gap(s) (extra peak?)")
+    fig, axF = plt.subplots(figsize=(12, 5))
+    stepF = max(1, len(t) // 4000)
+    axF.plot(t[::stepF], SEE_n[::stepF], lw=1.0, color="tab:green",
+             label="SEE (Shannon energy envelope)")
+    axF.plot(peak_times, peak_heights, "v", color="black",
+             ms=6, mfc="none", mew=1.2,
+             label=f"peaks (n={len(peaks2)})")
+    axF.set_xlabel("Time [s]")
+    axF.set_ylabel("SEE, normalized [-]")
+    axF.set_title(f"Whole recording with learned parameters: "
+                  f"height >= {height:.2f}, distance >= {0.8 * S:.2f} s")
+    axF.grid(True, alpha=0.3)
+    axF.legend(loc="upper right", fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Robust normalization + Shannon energy envelope.")
@@ -157,9 +199,14 @@ def main():
                              "height threshold and the intervals S and D "
                              "from the selection")
     parser.add_argument("--apply", action="store_true",
-                        help="with --select: re-run find_peaks on the "
-                             "whole recording with the learned height "
-                             "and distance, and show the result")
+                        help="re-run find_peaks on the whole recording "
+                             "with the learned height and distance and "
+                             "show the result; without --select the "
+                             "parameters are read from --params")
+    parser.add_argument("--params", type=str, default="shannon_params.json",
+                        help="JSON file with the learned parameters, "
+                             "written by --select and read by --apply "
+                             "(default shannon_params.json)")
     parser.add_argument("--play",
                         choices=["off", "original", "filtered", "normalized"],
                         default="off",
@@ -338,38 +385,42 @@ def main():
         axS.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
         fig2.tight_layout()
 
+        # --- store the learned information as JSON ---------------------
+        params = {
+            "recording": AUDIO_FILE.name,
+            "fs": fs,
+            "percentile": args.percentile,
+            "see_cutoff": args.see_cutoff,
+            "region": {"t0": t0, "t1": t1},
+            "region_peaks": {"times": cand_t.tolist(),
+                             "heights": cand_h.tolist()},
+            "learned": {"height": learned_height, "S": S, "D": D,
+                        "distance": 0.8 * S},
+        }
+        ppath = Path(args.params)
+        with open(ppath, "w") as f:
+            json.dump(params, f, indent=2)
+        print(f"step 3 results written to {ppath}")
+
         # --- optional: apply the learned parameters everywhere ----------
         if args.apply:
-            peaks2, props2 = signal.find_peaks(
-                SEE_n, height=learned_height,
-                distance=max(1, int(round(0.8 * S * fs))))
-            peak_times, peak_heights = peaks2 / fs, props2["peak_heights"]
-            print(f"applied to the whole recording: {len(peaks2)} peaks "
-                  f"(height >= {learned_height:.2f}, "
-                  f"distance >= {0.8 * S:.2f} s)")
-            # robustness check (manual 4.6, step 4): gaps should
-            # alternate ~S, ~D
-            g2 = np.diff(peak_times)
-            missed = int(np.sum(g2 > 0.8 * (S + D)))   # ~2 beats in 1 gap
-            extra = int(np.sum(g2 < 0.6 * S))           # gap < systole
-            print(f"    alternation check: {missed} long gap(s) "
-                  f"(missed peak?), {extra} short gap(s) (extra peak?)")
-            fig3, axF = plt.subplots(figsize=(12, 5))
-            stepF = max(1, len(t) // 4000)
-            axF.plot(t[::stepF], SEE[::stepF], lw=1.0, color="tab:green",
-                     label="SEE (Shannon energy envelope)")
-            axF.plot(peak_times, peak_heights, "v", color="black",
-                     ms=6, mfc="none", mew=1.2,
-                     label=f"peaks (n={len(peaks2)})")
-            axF.set_xlabel("Time [s]")
-            axF.set_ylabel("SEE, normalized [-]")
-            axF.set_title(f"Whole recording with learned parameters: "
-                          f"height >= {learned_height:.2f}, "
-                          f"distance >= {0.8 * S:.2f} s")
-            axF.grid(True, alpha=0.3)
-            axF.legend(loc="upper right", fontsize=9)
-            fig3.tight_layout()
+            fig3 = apply_learned(SEE_n, t, fs, learned_height, S, D)
             applied = True
+
+    # --- optional: --apply without --select: load the saved params ----
+    if args.apply and not selected:
+        ppath = Path(args.params)
+        if not ppath.exists():
+            sys.exit(f"{ppath} not found: run with --select first to "
+                     f"learn the parameters from a selected region.")
+        with open(ppath) as f:
+            params = json.load(f)
+        L = params["learned"]
+        print(f"loaded learned parameters from {ppath}: "
+              f"height >= {L['height']:.2f}, S = {L['S']:.3f} s, "
+              f"D = {L['D']:.3f} s (recording: {params['recording']})")
+        fig3 = apply_learned(SEE_n, t, fs, L["height"], L["S"], L["D"])
+        applied = True
 
     # --- 6. Optional playback with a moving cursor (as in filter.py) -----
     if args.play != "off":
