@@ -366,31 +366,41 @@ def main():
             cand_t, cand_h = cand_t[keep], cand_h[keep]
             print(f"    kept the {n_expected} strongest of "
                   f"{len(cand)} candidates")
-        if len(cand) != n_expected:
+        if len(cand_t) != n_expected:
             print(f"    warning: expected {n_expected} peaks "
-                  f"({EXPECTED_BEATS} beats), found {len(cand)}")
-        print(f"step 2: {len(cand)} peaks in the selected region:")
+                  f"({EXPECTED_BEATS} beats), found {len(cand_t)}")
+        print(f"step 2: {len(cand_t)} peaks in the selected region:")
         for tc, hc in zip(cand_t, cand_h):
             print(f"    t = {tc:8.3f} s    height = {hc:6.3f}")
 
         # --- step 3: learn height threshold and intervals S, D -----------
         if len(cand) < 2:
             sys.exit("Too few peaks in the selected region; zoom wider.")
-        learned_height = 0.7 * np.min(cand_h)
+        # The candidate heights live on the REGION-normalized scale
+        # (tallest peak in the region = 1), but find_peaks in --apply
+        # runs on the GLOBALLY normalized SEE_n, whose maximum may be an
+        # artifact spike OUTSIDE the region. Rescale the learned
+        # thresholds to the global scale so that they select the same
+        # peaks on both scales.
+        region_to_global = float(np.max(wSEE)) / float(np.max(SEE))
+        learned_height = 0.7 * np.min(cand_h) * region_to_global
         # upper bound: peaks much taller than the clean reference region
         # are artifacts (e.g. the disturbance spikes), not heart sounds
         HEIGHT_MAX_FACTOR = 2.0
-        learned_height_max = HEIGHT_MAX_FACTOR * np.max(cand_h)
+        learned_height_max = (HEIGHT_MAX_FACTOR * np.max(cand_h)
+                              * region_to_global)
         gaps = np.diff(cand_t)
         mid = (np.min(gaps) + np.max(gaps)) / 2.0
         S = float(np.median(gaps[gaps <= mid]))   # systole: S1 -> S2
         D = float(np.median(gaps[gaps >= mid]))   # diastole: S2 -> S1
         print("step 3: parameters learned from the selection:")
         print(f"    peak height threshold : {learned_height:.3f} "
-              f"(0.7 * lowest peak in region)")
+              f"(0.7 * lowest peak in region, "
+              f"{0.7 * np.min(cand_h):.3f} on the region scale)")
         print(f"    peak height max       : {learned_height_max:.3f} "
               f"(noise rejection: {HEIGHT_MAX_FACTOR:.1f} * tallest peak "
-              f"in region)")
+              f"in region, {HEIGHT_MAX_FACTOR * np.max(cand_h):.3f} on "
+              f"the region scale)")
         print(f"    S (systole, S1->S2)   : {S:.3f} s")
         print(f"    D (diastole, S2->S1)  : {D:.3f} s")
         print(f"    beat period S + D     : {S + D:.3f} s "
