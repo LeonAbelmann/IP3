@@ -65,7 +65,11 @@ step 3: the detection parameters are LEARNED from the region: the peak
         the beat intervals S (systole, S1->S2, short) and D (diastole,
         S2->S1, long) from the peak-to-peak distances.
 With --apply, find_peaks is re-run on the WHOLE recording with the
-learned parameters and the result is shown (with an alternation check).
+learned parameters; the peaks are then LABELLED S1/S2 (manual 4.6,
+step 3): the systole S1->S2 is SHORTER than the diastole S2->S1, so a
+peak followed by a gap ~S is an S1 and one followed by ~D is an S2.
+Gaps matching neither (within --tol) mark suspected missed or extra
+peaks. Detected peaks and labels are written to shannon_peaks.json.
     python shannon_energy.py --percentile 1.0      # naive max|x| scaling
     python shannon_energy.py --percentile 0.95 --see-cutoff 20
 
@@ -147,7 +151,62 @@ def shannon_envelope(E, fs, cutoff=SEE_CUTOFF, order=SEE_ORDER):
     return signal.filtfilt(b, a, E)   # zero phase: peaks stay in place
 
 
-def apply_learned(SEE_n, t, fs, height, S, D, height_max=None):
+def label_s1_s2(peak_times, S, D, tol=0.2):
+    """Label peaks as S1/S2 from the interval structure (manual 4.6, 3).
+
+    Physiology: systole S1->S2 is SHORTER than diastole S2->S1. Each
+    gap between consecutive peaks is classified against the expected
+    intervals (relative tolerance tol):
+      "S"  ~S      : left peak is S1,  right peak is S2
+      "D"  ~D      : left peak is S2,  right peak is S1
+      "M"  ~S+D    : one peak missing in between (beat without a peak)
+      "X"  ~S/2    : gap too short: probably an extra (false) peak
+      "?"  none    : irregular
+    Labels propagate through recognized gaps; peaks adjacent to
+    M/X/? gaps are left None (unresolved) rather than guessed.
+    Returns (labels, kinds): lists of length n and n-1.
+    """
+    gaps = np.diff(peak_times)
+    kinds = []
+    for g in gaps:
+        if abs(g - S) <= tol * S:
+            kinds.append("S")
+        elif abs(g - D) <= tol * D:
+            kinds.append("D")
+        elif abs(g - (S + D)) <= tol * (S + D):
+            kinds.append("M")
+        elif abs(g - 0.5 * S) <= tol * S:
+            kinds.append("X")
+        else:
+            kinds.append("?")
+    pair = {"S": ("S1", "S2"), "D": ("S2", "S1")}
+    labels = [None] * len(peak_times)
+    for i, k in enumerate(kinds):
+        if k not in pair:
+            continue
+        l, r = pair[k]
+        if labels[i] in (None, l) and labels[i + 1] in (None, r):
+            labels[i], labels[i + 1] = l, r
+        # else: conflict with an earlier assignment; leave both as
+        # they are - the alternating pattern will resolve neighbours
+    return labels, kinds
+
+
+def plot_labels(ax, peak_times, peak_heights, labels, ms=7):
+    """Plot S1 (red), S2 (blue) and unresolved (grey x) markers.\"""
+    for lab, col in (("S1", "tab:red"), ("S2", "tab:blue")):
+        m = [i for i, lb in enumerate(labels) if lb == lab]
+        if m:
+            ax.plot(peak_times[m], peak_heights[m], "v", color=col,
+                    ms=ms, mfc=col, mew=0.5, label=f"{lab} (n={len(m)})")
+    m = [i for i, lb in enumerate(labels) if lb is None]
+    if m:
+        ax.plot(peak_times[m], peak_heights[m], "x", color="grey",
+                ms=ms, label=f"unresolved (n={len(m)})")
+
+
+def apply_learned(SEE_n, t, fs, height, S, D, height_max=None,
+                  tol=0.2, peaks_json="shannon_peaks.json"):
     """find_peaks on the WHOLE recording with learned parameters.
 
     Peaks are accepted only if height <= height < height_max: peaks
@@ -175,17 +234,27 @@ def apply_learned(SEE_n, t, fs, height, S, D, height_max=None):
     extra = int(np.sum(g2 < 0.6 * S))         # gap < systole
     print(f"    alternation check: {missed} long gap(s) "
           f"(missed peak?), {extra} short gap(s) (extra peak?)")
+    labels, kinds = label_s1_s2(peak_times, S, D, tol)
+    print(f"    S1/S2 labelling: {labels.count('S1')} S1, "
+          f"{labels.count('S2')} S2, {labels.count(None)} unresolved; "
+          f"suspected {kinds.count('M')} missing, "
+          f"{kinds.count('X')} extra")
+    with open(peaks_json, "w") as fp:
+        json.dump({"times": peak_times.tolist(),
+                   "heights": peak_heights.tolist(),
+                   "labels": labels,
+                   "gap_kinds": kinds,
+                   "S": S, "D": D, "tol": tol}, fp, indent=2)
+    print(f"    peaks and labels written to {peaks_json}")
     fig, axF = plt.subplots(figsize=(12, 5))
     stepF = max(1, len(t) // 4000)
     axF.plot(t[::stepF], SEE_n[::stepF], lw=1.0, color="tab:green",
              label="SEE (Shannon energy envelope)")
-    axF.plot(peak_times, peak_heights, "v", color="black",
-             ms=6, mfc="none", mew=1.2,
-             label=f"peaks (n={len(peaks2)})")
+    plot_labels(axF, peak_times, peak_heights, labels, ms=6)
     axF.set_xlabel("Time [s]")
     axF.set_ylabel("SEE, normalized [-]")
-    axF.set_title(f"Whole recording with learned parameters: "
-                  f"height >= {height:.2f}, distance >= {0.8 * S:.2f} s")
+    axF.set_title(f"Whole recording, learned parameters + S1/S2 "
+                  f"labelling (tol = {tol:.0%})")
     axF.grid(True, alpha=0.3)
     axF.legend(loc="upper right", fontsize=9)
     fig.tight_layout()
@@ -220,6 +289,10 @@ def main():
                              "with the learned height and distance and "
                              "show the result; without --select the "
                              "parameters are read from --params")
+    parser.add_argument("--tol", type=float, default=0.2,
+                        help="relative tolerance for matching a peak "
+                             "gap to S, D, S+D or S/2 in the S1/S2 "
+                             "labelling (default 0.2)")
     parser.add_argument("--params", type=str, default="shannon_params.json",
                         help="JSON file with the learned parameters, "
                              "written by --select and read by --apply "
@@ -423,9 +496,11 @@ def main():
                   label="SEE (Shannon energy envelope)")
         axS2.set_ylabel("Shannon energy envelope [-]", color="tab:green")
         axS2.tick_params(axis="y", labelcolor="tab:green")
-        axS2.plot(cand_t, cand_h * np.max(wSEE), "v",
-                  color="black", ms=8, mfc="none", mew=1.5,
-                  label=f"peaks (n={len(cand)})")
+        labels2, kinds2 = label_s1_s2(cand_t, S, D, args.tol)
+        plot_labels(axS2, cand_t, cand_h * np.max(wSEE), labels2, ms=8)
+        print(f"    region labelling: {labels2.count('S1')} S1, "
+              f"{labels2.count('S2')} S2, "
+              f"{labels2.count(None)} unresolved")
         # scale bars for S (systole) and D (diastole): drawn between
         # consecutive reference peaks; x in seconds (data coords),
         # y in axes fractions so the bars sit near the top of the plot
@@ -472,7 +547,9 @@ def main():
         # --- optional: apply the learned parameters everywhere ----------
         if args.apply:
             fig3 = apply_learned(SEE_n, t, fs, learned_height, S, D,
-                                 learned_height_max)
+                                 learned_height_max, args.tol,
+                                 args.params.replace(
+                                     "params", "peaks"))
             applied = True
 
     # --- optional: --apply without --select: load the saved params ----
@@ -488,7 +565,8 @@ def main():
               f"height >= {L['height']:.2f}, S = {L['S']:.3f} s, "
               f"D = {L['D']:.3f} s (recording: {params['recording']})")
         fig3 = apply_learned(SEE_n, t, fs, L["height"], L["S"], L["D"],
-                              L.get("height_max"))
+                              L.get("height_max"), args.tol,
+                              args.params.replace("params", "peaks"))
         applied = True
 
     # --- 6. Optional playback with a moving cursor (as in filter.py) -----
