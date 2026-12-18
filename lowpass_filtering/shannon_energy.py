@@ -57,8 +57,10 @@ step 1: ZOOM into a clean section (at least two clearly identifiable
         coordinates (ax.get_xlim()).
 step 2: all peaks in that region are listed (timestamps + amplitudes).
 step 3: the detection parameters are LEARNED from the region: the peak
-        height threshold (0.7 * the lowest peak in the region) and the
-        beat intervals S (systole, S1->S2, short) and D (diastole,
+        height threshold (0.7 * the lowest peak in the region), an upper
+        bound that rejects artifacts (2 * the TALLEST peak in the
+        region - spikes taller than a clean heart sound are noise), and
+        the beat intervals S (systole, S1->S2, short) and D (diastole,
         S2->S1, long) from the peak-to-peak distances.
 With --apply, find_peaks is re-run on the WHOLE recording with the
 learned parameters and the result is shown (with an alternation check).
@@ -140,18 +142,28 @@ def shannon_envelope(E, fs, cutoff=SEE_CUTOFF, order=SEE_ORDER):
     return signal.filtfilt(b, a, E)   # zero phase: peaks stay in place
 
 
-def apply_learned(SEE_n, t, fs, height, S, D):
+def apply_learned(SEE_n, t, fs, height, S, D, height_max=None):
     """find_peaks on the WHOLE recording with learned parameters.
 
+    Peaks are accepted only if height <= height < height_max: peaks
+    TALLER than height_max (e.g. 2x the tallest peak in the clean
+    reference region) are treated as artifacts/noise and excluded.
     Prints the result and the alternation check (manual 4.6, step 4),
     and returns a summary figure of the whole recording with the
     detected peaks. SEE_n is the globally normalized SEE."""
+    if height_max is not None:
+        h_range = (height, height_max)   # find_peaks accepts an interval
+    else:
+        h_range = height
     peaks2, props2 = signal.find_peaks(
-        SEE_n, height=height,
+        SEE_n, height=h_range,
         distance=max(1, int(round(0.8 * S * fs))))
     peak_times, peak_heights = peaks2 / fs, props2["peak_heights"]
+    hmax_txt = (f", height < {height_max:.2f}" if height_max is not None
+                else "")
     print(f"applied to the whole recording: {len(peaks2)} peaks "
-          f"(height >= {height:.2f}, distance >= {0.8 * S:.2f} s)")
+          f"(height >= {height:.2f}{hmax_txt}, "
+          f"distance >= {0.8 * S:.2f} s)")
     # robustness check (manual 4.6, step 4): gaps should alternate ~S, ~D
     g2 = np.diff(peak_times)
     missed = int(np.sum(g2 > 0.8 * (S + D)))   # ~2 beats in one gap
@@ -348,6 +360,10 @@ def main():
         if len(cand) < 2:
             sys.exit("Too few peaks in the selected region; zoom wider.")
         learned_height = 0.7 * np.min(cand_h)
+        # upper bound: peaks much taller than the clean reference region
+        # are artifacts (e.g. the disturbance spikes), not heart sounds
+        HEIGHT_MAX_FACTOR = 2.0
+        learned_height_max = HEIGHT_MAX_FACTOR * np.max(cand_h)
         gaps = np.diff(cand_t)
         mid = (np.min(gaps) + np.max(gaps)) / 2.0
         S = float(np.median(gaps[gaps <= mid]))   # systole: S1 -> S2
@@ -355,6 +371,9 @@ def main():
         print("step 3: parameters learned from the selection:")
         print(f"    peak height threshold : {learned_height:.3f} "
               f"(0.7 * lowest peak in region)")
+        print(f"    peak height max       : {learned_height_max:.3f} "
+              f"(noise rejection: {HEIGHT_MAX_FACTOR:.1f} * tallest peak "
+              f"in region)")
         print(f"    S (systole, S1->S2)   : {S:.3f} s")
         print(f"    D (diastole, S2->S1)  : {D:.3f} s")
         print(f"    beat period S + D     : {S + D:.3f} s "
@@ -394,8 +413,9 @@ def main():
             "region": {"t0": t0, "t1": t1},
             "region_peaks": {"times": cand_t.tolist(),
                              "heights": cand_h.tolist()},
-            "learned": {"height": learned_height, "S": S, "D": D,
-                        "distance": 0.8 * S},
+            "learned": {"height": learned_height,
+                        "height_max": learned_height_max,
+                        "S": S, "D": D, "distance": 0.8 * S},
         }
         ppath = Path(args.params)
         with open(ppath, "w") as f:
@@ -404,7 +424,8 @@ def main():
 
         # --- optional: apply the learned parameters everywhere ----------
         if args.apply:
-            fig3 = apply_learned(SEE_n, t, fs, learned_height, S, D)
+            fig3 = apply_learned(SEE_n, t, fs, learned_height, S, D,
+                                 learned_height_max)
             applied = True
 
     # --- optional: --apply without --select: load the saved params ----
@@ -419,7 +440,8 @@ def main():
         print(f"loaded learned parameters from {ppath}: "
               f"height >= {L['height']:.2f}, S = {L['S']:.3f} s, "
               f"D = {L['D']:.3f} s (recording: {params['recording']})")
-        fig3 = apply_learned(SEE_n, t, fs, L["height"], L["S"], L["D"])
+        fig3 = apply_learned(SEE_n, t, fs, L["height"], L["S"], L["D"],
+                              L.get("height_max"))
         applied = True
 
     # --- 6. Optional playback with a moving cursor (as in filter.py) -----
