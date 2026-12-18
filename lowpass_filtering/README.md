@@ -91,8 +91,12 @@ Outputs: an interactive plot window, and with `--bode` the file `bode.pdf`
    a zero-mask because `0 * log(0) = NaN` in floating point while the
    mathematical limit is 0.
 3. **Shannon Energy Envelope (SEE)**: `E(t)` lowpassed at 10-20 Hz
-   (`--see-cutoff`, default 15 Hz, zero-phase), ready for
-   `find_peaks` (segmentation, 4.6).
+   (`--see-cutoff`, default 15 Hz, zero-phase).
+4. **Peak detection** (4.6): the SEE is normalized to max = 1 (no mean
+   subtraction) and `scipy.signal.find_peaks` marks the peaks above
+   `--peak-height` (default 0.1) with `--peak-distance` (default 0.25 s,
+   S1-S2 spacing) - black triangles in the graph, times printed.
+   S1/S2 labeling (systole < diastole) is the next step.
 
 One graph shows raw, filtered and SEE (envelope on a right-hand axis):
 
