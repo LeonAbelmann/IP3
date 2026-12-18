@@ -41,15 +41,21 @@ Plots the raw data, the filtered data and the SEE in one graph
 
 Usage:
     python shannon_energy.py                       # P = 0.999
-    python shannon_energy.py --select             # zoom to pick a section
+    python shannon_energy.py --select             # learn from a section
+    python shannon_energy.py --select --apply     # ...and apply to all
     python shannon_energy.py --select --play filtered   # + playback of it
-    python shannon_energy.py --play filtered      # + playback with cursor
 
-With --select, the first figure is interactive: ZOOM into a clean
-section (two clearly identifiable beats), CLOSE the window, and the
-script reads the zoom coordinates (ax.get_xlim()), then shows a second
-figure of that time frame with its peaks marked and listed. Playback
-is also restricted to the selected frame.
+With --select, the first figure is interactive:
+step 1: ZOOM into a clean section (at least two clearly identifiable
+        beats), then CLOSE the window; the script reads the zoom
+        coordinates (ax.get_xlim()).
+step 2: all peaks in that region are listed (timestamps + amplitudes).
+step 3: the detection parameters are LEARNED from the region: the peak
+        height threshold (0.7 * the lowest peak in the region) and the
+        beat intervals S (systole, S1->S2, short) and D (diastole,
+        S2->S1, long) from the peak-to-peak distances.
+With --apply, find_peaks is re-run on the WHOLE recording with the
+learned parameters and the result is shown (with an alternation check).
     python shannon_energy.py --percentile 1.0      # naive max|x| scaling
     python shannon_energy.py --percentile 0.95 --see-cutoff 20
 
@@ -145,10 +151,15 @@ def main():
     parser.add_argument("--no-clip", action="store_true",
                         help="do not clip the normalized data to [-1, 1]")
     parser.add_argument("--select", action="store_true",
-                        help="interactive section selection: zoom into a "
-                             "clean section in the first figure, close it, "
-                             "and get a second figure with the peaks (and "
-                             "playback) restricted to that time frame")
+                        help="interactive 3-step workflow: (1) zoom into a "
+                             "clean section and close the window, "
+                             "(2) list its peaks, (3) learn the peak "
+                             "height threshold and the intervals S and D "
+                             "from the selection")
+    parser.add_argument("--apply", action="store_true",
+                        help="with --select: re-run find_peaks on the "
+                             "whole recording with the learned height "
+                             "and distance, and show the result")
     parser.add_argument("--play",
                         choices=["off", "original", "filtered", "normalized"],
                         default="off",
@@ -259,6 +270,7 @@ def main():
 
     # --- 5. Optional interactive section selection ------------------------
     selected = False
+    applied = False
     if args.select:
         print("SELECT: zoom into a section with two clearly identifiable "
               "beats, then CLOSE the window.")
@@ -271,13 +283,38 @@ def main():
         sl, t_plot = slice(w0, w1), t[w0:w1]
         selected = True
 
-        in_win = (peak_times >= t0) & (peak_times <= t1)
-        print(f"peaks in selected frame: {in_win.sum()}")
-        if in_win.any():
-            print(f"  peak times in frame [s]: "
-                  f"{np.round(peak_times[in_win], 3)}")
+        # --- step 2: peak list from the selected region ----------------
+        # Normalize the SEE within the region (manual 4.6: max = 1) and
+        # find ALL local maxima with a permissive threshold, so nothing
+        # in the region is missed.
+        wSEE = SEE[w0:w1]
+        wSEE_n = wSEE / np.max(wSEE)
+        cand, cprops = signal.find_peaks(
+            wSEE_n, height=0.05, distance=max(1, int(0.05 * fs)))
+        cand_t = t[w0:w1][cand]
+        cand_h = cprops["peak_heights"]
+        print(f"step 2: {len(cand)} peaks in the selected region:")
+        for tc, hc in zip(cand_t, cand_h):
+            print(f"    t = {tc:8.3f} s    height = {hc:6.3f}")
 
-        # second figure: the selected frame, everything marked
+        # --- step 3: learn height threshold and intervals S, D -----------
+        if len(cand) < 2:
+            sys.exit("Too few peaks in the selected region; zoom wider.")
+        learned_height = 0.7 * np.min(cand_h)
+        gaps = np.diff(cand_t)
+        mid = (np.min(gaps) + np.max(gaps)) / 2.0
+        S = float(np.median(gaps[gaps <= mid]))   # systole: S1 -> S2
+        D = float(np.median(gaps[gaps >= mid]))   # diastole: S2 -> S1
+        print("step 3: parameters learned from the selection:")
+        print(f"    peak height threshold : {learned_height:.3f} "
+              f"(0.7 * lowest peak in region)")
+        print(f"    S (systole, S1->S2)   : {S:.3f} s")
+        print(f"    D (diastole, S2->S1)  : {D:.3f} s")
+        print(f"    beat period S + D     : {S + D:.3f} s "
+              f"(~{60.0 / (S + D):.0f} bpm)")
+        print(f"    -> find_peaks distance: {0.8 * S:.3f} s (0.8 * S)")
+
+        # second figure: the selected region, everything marked
         fig2, axS = plt.subplots(figsize=(12, 5))
         axS.plot(t_plot, raw_n[sl], lw=0.5, color="tab:blue", alpha=0.6,
                  label="raw (normalized)")
@@ -285,21 +322,54 @@ def main():
                  label="filtered (normalized)")
         axS.set_xlabel("Time [s]")
         axS.set_ylabel("Normalized amplitude [-]")
-        axS.set_title(f"Selected section {t0:.2f}-{t1:.2f} s, "
-                      f"{in_win.sum()} peaks")
+        axS.set_title(f"Selected section {t0:.2f}-{t1:.2f} s: "
+                      f"{len(cand)} peaks, S = {S:.2f} s, D = {D:.2f} s")
         axS.grid(True, alpha=0.3)
         axS2 = axS.twinx()
         axS2.plot(t_plot, SEE[sl], lw=1.5, color="tab:green",
                   label="SEE (Shannon energy envelope)")
         axS2.set_ylabel("Shannon energy envelope [-]", color="tab:green")
         axS2.tick_params(axis="y", labelcolor="tab:green")
-        axS2.plot(peak_times[in_win], peak_heights[in_win], "v",
+        axS2.plot(cand_t, cand_h * np.max(wSEE), "v",
                   color="black", ms=8, mfc="none", mew=1.5,
-                  label=f"peaks (n={in_win.sum()})")
+                  label=f"peaks (n={len(cand)})")
         h1, l1 = axS.get_legend_handles_labels()
         h2, l2 = axS2.get_legend_handles_labels()
         axS.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
         fig2.tight_layout()
+
+        # --- optional: apply the learned parameters everywhere ----------
+        if args.apply:
+            peaks2, props2 = signal.find_peaks(
+                SEE_n, height=learned_height,
+                distance=max(1, int(round(0.8 * S * fs))))
+            peak_times, peak_heights = peaks2 / fs, props2["peak_heights"]
+            print(f"applied to the whole recording: {len(peaks2)} peaks "
+                  f"(height >= {learned_height:.2f}, "
+                  f"distance >= {0.8 * S:.2f} s)")
+            # robustness check (manual 4.6, step 4): gaps should
+            # alternate ~S, ~D
+            g2 = np.diff(peak_times)
+            missed = int(np.sum(g2 > 0.8 * (S + D)))   # ~2 beats in 1 gap
+            extra = int(np.sum(g2 < 0.6 * S))           # gap < systole
+            print(f"    alternation check: {missed} long gap(s) "
+                  f"(missed peak?), {extra} short gap(s) (extra peak?)")
+            fig3, axF = plt.subplots(figsize=(12, 5))
+            stepF = max(1, len(t) // 4000)
+            axF.plot(t[::stepF], SEE[::stepF], lw=1.0, color="tab:green",
+                     label="SEE (Shannon energy envelope)")
+            axF.plot(peak_times, peak_heights, "v", color="black",
+                     ms=6, mfc="none", mew=1.2,
+                     label=f"peaks (n={len(peaks2)})")
+            axF.set_xlabel("Time [s]")
+            axF.set_ylabel("SEE, normalized [-]")
+            axF.set_title(f"Whole recording with learned parameters: "
+                          f"height >= {learned_height:.2f}, "
+                          f"distance >= {0.8 * S:.2f} s")
+            axF.grid(True, alpha=0.3)
+            axF.legend(loc="upper right", fontsize=9)
+            fig3.tight_layout()
+            applied = True
 
     # --- 6. Optional playback with a moving cursor (as in filter.py) -----
     if args.play != "off":
@@ -364,7 +434,8 @@ def main():
             print("Done.")
 
     if args.save:
-        (fig2 if selected else fig).savefig(args.save, dpi=150)
+        (fig3 if applied else fig2 if selected else fig)\
+            .savefig(args.save, dpi=150)
         print(f"saved {args.save}")
     plt.show()
 
