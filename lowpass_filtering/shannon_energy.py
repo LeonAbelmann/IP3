@@ -52,10 +52,12 @@ default shannon_params.json). --apply without --select reads that file,
 so the whole-recording detection can be re-run without zooming again.
 
 With --select, the first figure is interactive:
-step 1: ZOOM into a clean section (at least two clearly identifiable
+step 1: ZOOM into a clean section (select EXPECTED_BEATS = 4
         beats), then CLOSE the window; the script reads the zoom
         coordinates (ax.get_xlim()).
-step 2: all peaks in that region are listed (timestamps + amplitudes).
+step 2: the 2 * EXPECTED_BEATS strongest peaks in the region are
+        listed (timestamps + amplitudes); weaker bumps are noise.
+        Figure 2 shows scale bars for the measured S and D intervals.
 step 3: the detection parameters are LEARNED from the region: the peak
         height threshold (0.7 * the lowest peak in the region), an upper
         bound that rejects artifacts (2 * the TALLEST peak in the
@@ -84,6 +86,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.transforms import blended_transform_factory
 from scipy import signal
 from scipy.io import wavfile
 
@@ -105,6 +108,8 @@ SEE_ORDER = 2                 # Butterworth order of the envelope filter
 # --- Peak detection settings (assignment 4.6) ---------------------------------
 PEAK_HEIGHT = 0.1              # min height on the normalized SEE
 PEAK_DISTANCE = 0.25           # min distance between peaks [s]
+EXPECTED_BEATS = 4             # beats the user selects in the zoom;
+                              # 2 * EXPECTED_BEATS peaks are expected
 
 
 def normalize(data, x_thres):
@@ -352,6 +357,18 @@ def main():
             wSEE_n, height=0.05, distance=max(1, int(0.05 * fs)))
         cand_t = t[w0:w1][cand]
         cand_h = cprops["peak_heights"]
+        n_expected = 2 * EXPECTED_BEATS        # S1 + S2 per beat
+        if len(cand) > n_expected:
+            # keep the n_expected STRONGEST candidates (the user selects
+            # EXPECTED_BEATS clean beats, so weaker bumps are noise),
+            # restored to time order
+            keep = np.sort(np.argsort(cand_h)[::-1][:n_expected])
+            cand_t, cand_h = cand_t[keep], cand_h[keep]
+            print(f"    kept the {n_expected} strongest of "
+                  f"{len(cand)} candidates")
+        if len(cand) != n_expected:
+            print(f"    warning: expected {n_expected} peaks "
+                  f"({EXPECTED_BEATS} beats), found {len(cand)}")
         print(f"step 2: {len(cand)} peaks in the selected region:")
         for tc, hc in zip(cand_t, cand_h):
             print(f"    t = {tc:8.3f} s    height = {hc:6.3f}")
@@ -399,6 +416,26 @@ def main():
         axS2.plot(cand_t, cand_h * np.max(wSEE), "v",
                   color="black", ms=8, mfc="none", mew=1.5,
                   label=f"peaks (n={len(cand)})")
+        # scale bars for S (systole) and D (diastole): drawn between
+        # consecutive reference peaks; x in seconds (data coords),
+        # y in axes fractions so the bars sit near the top of the plot
+        tr = blended_transform_factory(axS.transData, axS.transAxes)
+        done = {"S": False, "D": False}
+        for i in range(len(cand_t) - 1):
+            g = cand_t[i + 1] - cand_t[i]
+            lab = "S" if g <= mid else "D"
+            if done[lab]:
+                continue
+            y = 0.90 if lab == "S" else 0.80
+            val = S if lab == "S" else D
+            axS.annotate("", xy=(cand_t[i + 1], y), xytext=(cand_t[i], y),
+                         xycoords=tr, textcoords=tr,
+                         arrowprops=dict(arrowstyle="<->", color="black",
+                                         lw=1.2, shrinkA=0, shrinkB=0))
+            axS.text((cand_t[i] + cand_t[i + 1]) / 2.0, y + 0.03,
+                     f"{lab} = {val:.2f} s", ha="center", va="bottom",
+                     fontsize=9, transform=tr)
+            done[lab] = True
         h1, l1 = axS.get_legend_handles_labels()
         h2, l2 = axS2.get_legend_handles_labels()
         axS.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
