@@ -27,7 +27,14 @@ zero-phase Butterworth bandpass (10-800 Hz), then:
 
 3. SHANNON ENERGY ENVELOPE (SEE): E(t) lowpassed at 10-20 Hz
    (default 15 Hz, Butterworth, zero phase) - the smooth envelope in
-   which S1 and S2 appear as bumps, ready for find_peaks (section 4.6).
+   which S1 and S2 appear as bumps.
+
+4. PEAK DETECTION (section 4.6): the SEE is normalized to max = 1
+   (scale-independent threshold; the manual advises NOT to subtract the
+   mean), and scipy.signal.find_peaks picks the peaks above a minimum
+   height with a minimum distance (default 0.25 s: S1 and S2 are ~0.3 s
+   apart, beats ~0.8 s). Peaks are marked in the graph and their times
+   printed - the starting point for S1/S2 labeling (systole < diastole).
 
 Plots the raw data, the filtered data and the SEE in one graph
 (SEE on a right-hand axis).
@@ -71,6 +78,10 @@ CLIP_NORMALIZED = True        # clip x_n to [-1, 1] (Shannon stays >= 0)
 # --- Shannon Energy Envelope settings (section 4.5.2) ------------------------
 SEE_CUTOFF = 15.0             # lowpass cutoff for the envelope [Hz]
 SEE_ORDER = 2                 # Butterworth order of the envelope filter
+
+# --- Peak detection settings (assignment 4.6) ---------------------------------
+PEAK_HEIGHT = 0.1              # min height on the normalized SEE
+PEAK_DISTANCE = 0.25           # min distance between peaks [s]
 
 
 def normalize(data, x_thres):
@@ -117,6 +128,12 @@ def main():
                              "x_thres (default 0.999; 1.0 = naive max|x)")
     parser.add_argument("--see-cutoff", type=float, default=SEE_CUTOFF,
                         help="envelope lowpass cutoff [Hz] (default 15)")
+    parser.add_argument("--peak-height", type=float, default=PEAK_HEIGHT,
+                        help="minimum normalized SEE height of a peak "
+                             "(default 0.1, see manual p. 41)")
+    parser.add_argument("--peak-distance", type=float, default=PEAK_DISTANCE,
+                        help="minimum distance between peaks [s] "
+                             "(default 0.25; S1-S2 is ~0.3 s)")
     parser.add_argument("--no-clip", action="store_true",
                         help="do not clip the normalized data to [-1, 1]")
     parser.add_argument("--play",
@@ -161,6 +178,23 @@ def main():
           f"(zero-phase, order {SEE_ORDER}); "
           f"max SEE = {np.max(SEE):.3f}")
 
+    # --- 4. Peak detection on the SEE (manual section 4.6) --------------------
+    # Normalize the SEE to max = 1 so that the detection threshold is
+    # scale-independent. (The manual: do NOT subtract the mean, the pdf
+    # of the SEE is not symmetric.)
+    SEE_n = SEE / np.max(SEE)
+    peak_distance = max(1, int(round(args.peak_distance * fs)))
+    peaks, props = signal.find_peaks(SEE_n, height=args.peak_height,
+                                     distance=peak_distance)
+    peak_times = peaks / fs
+    peak_heights = props["peak_heights"]
+    print(f"peaks: {len(peaks)} found in {len(SEE) / fs:.1f} s "
+          f"(height > {args.peak_height}, "
+          f"distance >= {args.peak_distance:.2f} s)")
+    if len(peaks):
+        print(f"  first 10 peak times [s]: "
+              f"{np.round(peak_times[:10], 3)}")
+
     # --- 4. Plot: raw, filtered, envelope in one graph ------------------------
     n = len(data)
     t = np.arange(n) / fs
@@ -197,6 +231,10 @@ def main():
     ax2 = ax.twinx()
     ax2.plot(t_d, SEE[sl][::step], lw=1.5, color="tab:green",
              label="SEE (Shannon energy envelope)")
+    in_view = (peak_times >= t_plot[0]) & (peak_times <= t_plot[-1])
+    ax2.plot(peak_times[in_view], peak_heights[in_view], "v",
+             color="black", ms=7, mfc="none", mew=1.5,
+             label=f"peaks (n={len(peaks)})")
     ax2.set_ylabel("Shannon energy envelope [-]", color="tab:green")
     ax2.tick_params(axis="y", labelcolor="tab:green")
 
